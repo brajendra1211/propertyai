@@ -73,6 +73,7 @@
   <nav>
     <h1>PropertyAI Admin</h1>
     <a href="#overview" data-view="overview">Overview</a>
+    <a href="#users" data-view="users">Users</a>
     <a href="#keys" data-view="keys">API keys</a>
     <a href="#library" data-view="library">Law library</a>
     <a href="#documents" data-view="documents">User documents</a>
@@ -141,6 +142,8 @@ views.overview = async () => {
       ${stat(o.no_source_answers_7d, "Answered “not in library”")}
       ${stat(o.reviews_7d, "Agreement reviews")}
       ${stat(fmtNum(o.tokens_in_7d) + " / " + fmtNum(o.tokens_out_7d), "Claude tokens in / out")}
+      ${stat(o.users_active, "Active users")}
+      ${stat(o.users_signed_in_7d, "Users signed in (7 days)")}
       ${stat(o.keys_active, "Active API keys")}
       ${stat(o.law_documents, "Law library documents")}
       ${stat(o.user_documents, "User documents")}
@@ -157,12 +160,79 @@ views.overview = async () => {
 };
 const stat = (v, l) => `<div class="stat"><div class="v">${typeof v === "number" ? fmtNum(v) : esc(v)}</div><div class="l">${esc(l)}</div></div>`;
 
+
+/* ---------------- Users ---------------- */
+views.users = async () => {
+  const users = await api("/users");
+  $("#main").innerHTML = `
+    <h2>Users</h2>
+    <p class="sub">People who sign in on the website. You create the account and give them the temporary password; they must change it at first sign-in.
+      Leave tenant blank to give a user private documents; give several users the same tenant (e.g. <code>sharma_associates</code>) to share documents and the daily limit.</p>
+    <div class="card"><h3>Add a user</h3>
+      <form id="newUser" class="row">
+        <label>Name<input name="name" required maxlength="100" placeholder="Rahul Sharma"></label>
+        <label>Email<input name="email" type="email" required placeholder="rahul@example.com"></label>
+        <label>Tenant (optional)<input name="tenant_id" pattern="[A-Za-z0-9_\-]{2,40}" placeholder="own private space"></label>
+        <label>Daily limit (blank = unlimited)<input name="daily_limit" type="number" min="1" placeholder="e.g. 30"></label>
+        <button>Create user</button>
+      </form>
+      <div id="userOut"></div>
+    </div>
+    <div class="card scroll"><table>
+      <tr><th>Name</th><th>Email</th><th>Tenant</th><th class="num">Today</th><th class="num">Total</th><th class="num">Docs</th><th>Daily limit</th><th>Last sign-in</th><th>Status</th><th></th></tr>
+      ${users.map(u => `<tr>
+        <td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><code>${esc(u.tenant_id)}</code></td>
+        <td class="num">${fmtNum(u.questions_today)}</td><td class="num">${fmtNum(u.questions_total)}</td><td class="num">${fmtNum(u.documents)}</td>
+        <td><input type="number" min="1" value="${u.daily_limit ?? ""}" placeholder="∞" style="width:80px" data-ulimit="${u.id}"></td>
+        <td class="muted">${fmtDate(u.last_login_at)}</td>
+        <td>${u.disabled_at ? `<span class="pill bad">disabled</span>` : u.must_change_password ? `<span class="pill off">must set password</span>` : `<span class="pill">active</span>`}</td>
+        <td style="white-space:nowrap"><button class="ghost small" data-reset="${u.id}" data-email="${esc(u.email)}">Reset password</button>
+          ${u.disabled_at ? `<button class="ghost small" data-enable="${u.id}">Enable</button> <button class="danger small" data-udel="${u.id}">Delete</button>`
+                          : `<button class="danger small" data-disable="${u.id}">Disable</button>`}</td></tr>`).join("") || `<tr><td colspan="10" class="muted">No users yet.</td></tr>`}
+    </table></div>`;
+
+  const showPw = (title, email, pw) => {
+    $("#userOut").innerHTML = `<p><b>${esc(title)}</b> — give these to the user (the password is not shown again):</p>
+      <div class="keybox">Website: ${esc(location.origin)}<br>Email: ${esc(email)}<br>Temporary password: ${esc(pw)}</div>
+      <button class="ghost small" id="copyPw">Copy</button>`;
+    $("#copyPw").onclick = () => navigator.clipboard.writeText(`Website: ${location.origin}\nEmail: ${email}\nTemporary password: ${pw}`).then(() => toast("Copied"));
+  };
+  $("#newUser").onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const body = { name: f.get("name"), email: f.get("email"), tenant_id: f.get("tenant_id") || null,
+                   daily_limit: f.get("daily_limit") ? Number(f.get("daily_limit")) : null };
+    try { const r = await api("/users", { json: body }); await views.users(); showPw("User created", r.email, r.temporary_password); }
+    catch (err) { toast(err.message); }
+  };
+  $("#main").onclick = async e => {
+    const b = e.target.closest("button"); if (!b) return;
+    try {
+      if (b.dataset.reset) {
+        if (!confirm(`Reset the password of ${b.dataset.email}? They are signed out everywhere.`)) return;
+        const r = await api(`/users/${b.dataset.reset}/reset-password`, { method: "POST" });
+        await views.users(); showPw("Password reset", b.dataset.email, r.temporary_password); return;
+      }
+      if (b.dataset.disable && confirm("Disable this user? They are signed out immediately.")) await api(`/users/${b.dataset.disable}/disable`, { method: "POST" });
+      else if (b.dataset.enable) await api(`/users/${b.dataset.enable}/enable`, { method: "POST" });
+      else if (b.dataset.udel && confirm("Delete this account? Their documents stay under User documents.")) await api(`/users/${b.dataset.udel}`, { method: "DELETE" });
+      else return;
+      toast("Done"); views.users();
+    } catch (err) { toast(err.message); }
+  };
+  document.querySelectorAll("[data-ulimit]").forEach(inp => inp.onchange = async () => {
+    const v = inp.value.trim();
+    try { await api(`/users/${inp.dataset.ulimit}`, { method: "PATCH", json: v ? { daily_limit: Number(v) } : { unlimited: true } }); toast("Limit saved"); }
+    catch (err) { toast(err.message); }
+  });
+};
+
 /* ---------------- API keys ---------------- */
 views.keys = async () => {
   const keys = await api("/keys");
   $("#main").innerHTML = `
     <h2>API keys</h2>
-    <p class="sub">Each key belongs to a tenant (a firm or user). A tenant only sees its own uploaded documents plus the shared law library.
+    <p class="sub">For connecting other software (integrations). People use the website with a user account instead — see Users.<br>Each key belongs to a tenant (a firm or user). A tenant only sees its own uploaded documents plus the shared law library.
       Keys with the same tenant id share documents and the daily limit count.</p>
     <div class="card"><h3>Create a key</h3>
       <form id="newKey" class="row">

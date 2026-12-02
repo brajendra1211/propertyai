@@ -28,6 +28,11 @@
   .tag { font-size:11px; border:1px solid var(--line); border-radius:4px; padding:0 4px; margin-left:4px; color:var(--muted); }
   fieldset { border:1px solid var(--line); border-radius:10px; margin-top:24px; }
   .err { color:#c0392b; }
+  .auth { max-width:400px; margin:10vh auto; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:22px; }
+  .auth h2 { margin:0 0 4px; font-size:19px; } .auth label { display:block; margin:12px 0 4px; font-size:13px; color:var(--muted); }
+  .auth input { width:100%; } .auth button { width:100%; margin-top:16px; padding:10px; }
+  .who { color:var(--muted); font-size:13px; }
+  .hidden { display:none !important; }
   .doc { display:flex; gap:8px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); flex-wrap:wrap; }
   .doc .t { margin-right:auto; }
   button.secondary { background:transparent; color:var(--accent); border:1px solid var(--accent); }
@@ -49,15 +54,42 @@
 <body>
 <header>
   <h1>PropertyAI · Real Estate Legal Assistant</h1>
-  <input id="apiKey" type="password" placeholder="X-API-Key" size="18">
+  <span id="who" class="who hidden"></span>
   <select id="state">
     <option value="">All India (central law)</option>
     <option>Maharashtra</option><option>Delhi</option><option>Karnataka</option><option>Uttar Pradesh</option>
     <option>Uttarakhand</option><option>Gujarat</option><option>Haryana</option><option>Tamil Nadu</option><option>Telangana</option>
     <option>Rajasthan</option><option>West Bengal</option><option>Madhya Pradesh</option>
   </select>
+  <button id="pwBtn" class="secondary hidden">Change password</button>
+  <button id="logoutBtn" class="secondary hidden">Sign out</button>
 </header>
-<main>
+
+<section id="loginView" class="auth hidden">
+  <h2>Sign in</h2>
+  <p class="muted">Use the email and password given by your administrator.</p>
+  <form id="loginForm">
+    <label for="email">Email</label><input id="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
+    <button>Sign in</button>
+  </form>
+  <p id="loginErr" class="err"></p>
+</section>
+
+<section id="pwView" class="auth hidden">
+  <h2>Set a new password</h2>
+  <p class="muted" id="pwWhy">Choose a password only you know (at least 10 characters).</p>
+  <form id="pwForm">
+    <label for="curPw">Current / temporary password</label><input id="curPw" type="password" autocomplete="current-password" required>
+    <label for="newPw">New password</label><input id="newPw" type="password" autocomplete="new-password" minlength="10" required>
+    <label for="newPw2">New password again</label><input id="newPw2" type="password" autocomplete="new-password" minlength="10" required>
+    <button>Save password</button>
+  </form>
+  <p id="pwErr" class="err"></p>
+  <p><a href="#" id="pwCancel" class="muted hidden">Cancel</a></p>
+</section>
+
+<main id="appView" class="hidden">
   <form id="askForm">
     <textarea id="question" placeholder="Apna sawaal likhiye… e.g. Builder ne possession 2 saal late diya, RERA mein mere kya rights hain?"></textarea>
     <div class="row" style="margin-top:8px"><button id="askBtn">Ask</button></div>
@@ -85,24 +117,70 @@
       <span class="muted">Report language:</span>
       <select id="reviewLang"><option>English</option><option>Hinglish</option><option>Hindi</option></select>
     </div>
-    <div id="docList" class="muted">Enter your API key to see your documents.</div>
+    <div id="docList" class="muted">Loading…</div>
   </fieldset>
   <div id="report"></div>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
-$("apiKey").value = localStorage.getItem("propertyai_key") || "";
-$("apiKey").addEventListener("change", () => localStorage.setItem("propertyai_key", $("apiKey").value));
+localStorage.removeItem("propertyai_key");  // keys are no longer used on the website
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/\[(\d+)\]/g, '<span class="cite">[$1]</span>');
 
 async function call(path, opts = {}) {
-  const res = await fetch(path, { ...opts, headers: { "X-API-Key": $("apiKey").value, ...(opts.headers || {}) } });
+  const res = await fetch(path, { credentials: "same-origin", ...opts });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.detail ? JSON.stringify(body.detail) : res.statusText);
+  if (res.status === 401 && !path.startsWith("/api/auth/login")) { show("login"); throw new Error("Please sign in again."); }
+  if (res.status === 403 && body.detail === "Please set a new password first") { show("password", true); throw new Error(body.detail); }
+  if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : (body.detail ? JSON.stringify(body.detail) : res.statusText));
   return body;
 }
+
+// ---------- Sign in ----------
+let me = null;
+function show(view, forced = false) {
+  $("loginView").classList.toggle("hidden", view !== "login");
+  $("pwView").classList.toggle("hidden", view !== "password");
+  $("appView").classList.toggle("hidden", view !== "app");
+  for (const id of ["who", "pwBtn", "logoutBtn", "state"]) $(id).classList.toggle("hidden", view === "login" || (forced && id !== "logoutBtn"));
+  $("pwCancel").classList.toggle("hidden", forced);
+  $("pwWhy").textContent = forced ? "Your administrator gave you a temporary password. Choose your own to continue (at least 10 characters)."
+                                  : "Choose a password only you know (at least 10 characters).";
+  if (view === "login") $("email").focus();
+}
+function enterApp(user) {
+  me = user;
+  const limit = user.daily_limit != null ? ` · ${user.used_today}/${user.daily_limit} today` : "";
+  $("who").textContent = `${user.name}${limit}`;
+  if (user.must_change_password) { show("password", true); return; }
+  show("app"); loadDocs();
+}
+$("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("loginErr").textContent = "";
+  try {
+    const u = await call("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: $("email").value, password: $("password").value }) });
+    $("password").value = ""; enterApp(u);
+  } catch (err) { $("loginErr").textContent = err.message; }
+});
+$("pwForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("pwErr").textContent = "";
+  if ($("newPw").value !== $("newPw2").value) { $("pwErr").textContent = "The two new passwords do not match."; return; }
+  try {
+    await call("/api/auth/change-password", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ current_password: $("curPw").value, new_password: $("newPw").value }) });
+    for (const id of ["curPw", "newPw", "newPw2"]) $(id).value = "";
+    enterApp(await call("/api/auth/me"));
+  } catch (err) { $("pwErr").textContent = err.message; }
+});
+$("pwBtn").addEventListener("click", () => show("password"));
+$("pwCancel").addEventListener("click", (e) => { e.preventDefault(); show("app"); });
+$("logoutBtn").addEventListener("click", async () => {
+  await call("/api/auth/logout", { method: "POST" }).catch(() => {});
+  me = null; $("thread").innerHTML = ""; $("report").innerHTML = ""; show("login");
+});
+call("/api/auth/me").then(enterApp).catch(() => show("login"));
 
 $("askForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -155,7 +233,7 @@ const REVIEWABLE = new Set(["agreement", "deed", "lease"]);
 const RISK_LABEL = { red: "🔴 Risky", amber: "🟡 Review", green: "🟢 OK", not_assessed: "Not assessed" };
 
 async function loadDocs() {
-  if (!$("apiKey").value) return;
+  if (!me) return;
   try {
     const docs = (await call("/api/documents")).filter((d) => d.is_private);
     if (!docs.length) { $("docList").textContent = "No documents uploaded yet."; return; }
@@ -166,8 +244,6 @@ async function loadDocs() {
       </div>`).join("");
   } catch (err) { $("docList").innerHTML = `<span class="err">${esc(err.message)}</span>`; }
 }
-$("apiKey").addEventListener("change", loadDocs);
-loadDocs();
 
 $("docList").addEventListener("click", async (e) => {
   const id = e.target.dataset.review || e.target.dataset.view;

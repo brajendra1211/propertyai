@@ -91,3 +91,25 @@ CREATE TABLE IF NOT EXISTS app_settings (
 );
 
 CREATE INDEX IF NOT EXISTS query_log_tenant_time_idx ON query_log (tenant_id, created_at DESC);
+
+-- People who sign in to the website. Created by the admin; no self sign-up.
+CREATE TABLE IF NOT EXISTS users (
+    id                    BIGSERIAL PRIMARY KEY,
+    email                 TEXT NOT NULL UNIQUE,      -- stored lower-case
+    name                  TEXT NOT NULL,
+    password_hash         TEXT NOT NULL,             -- scrypt
+    tenant_id             TEXT NOT NULL,             -- users of one firm can share a tenant
+    daily_limit           INT,                       -- questions + reviews per day for the tenant; NULL = unlimited
+    must_change_password  BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_login_at         TIMESTAMPTZ,
+    disabled_at           TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+    token_hash    TEXT PRIMARY KEY,
+    user_id       BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at    TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS user_sessions_user_idx ON user_sessions (user_id);

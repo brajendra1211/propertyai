@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from pydantic import BaseModel, Field
 
 from app.admin import auth, runtime_settings
+from app.core import accounts
 from app.core.config import ROOT_DIR, get_settings
 from app.core.security import hash_key, new_key
 from app.db import get_pool
@@ -72,6 +73,7 @@ def overview():
                       count(*), coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0),
                       count(*) FILTER (WHERE coalesce(cardinality(chunk_ids), 0) = 0)
                FROM query_log WHERE created_at >= now() - interval '7 days'""")
+        users_active, users_7d = q("SELECT count(*) FILTER (WHERE disabled_at IS NULL), count(*) FILTER (WHERE last_login_at >= now() - interval '7 days') FROM users")
         reviews_7d, r_in, r_out = q("SELECT count(*), coalesce(sum(input_tokens),0), coalesce(sum(output_tokens),0) FROM reviews WHERE created_at >= now() - interval '7 days'")
         by_state = _rows(conn.execute(
             """SELECT coalesce(state, 'Central'), count(*) FROM documents WHERE tenant_id IS NULL
@@ -84,6 +86,7 @@ def overview():
         "law_documents": law_docs, "law_chunks": law_chunks, "law_by_state": by_state,
         "user_documents": user_docs, "tenants_with_documents": tenants_with_docs,
         "keys_active": keys_active + len(get_settings().api_key_map()), "keys_revoked": keys_revoked,
+        "users_active": users_active, "users_signed_in_7d": users_7d,
         "questions_today": q_today, "questions_7d": q_7d, "no_source_answers_7d": no_source_7d,
         "reviews_7d": reviews_7d, "tokens_in_7d": tok_in_7d + r_in, "tokens_out_7d": tok_out_7d + r_out,
         "questions_per_day": per_day, "jobs_running": sum(j["status"] == "running" for j in _jobs.values()),
@@ -173,6 +176,110 @@ def delete_key(key_id: int):
     with get_pool().connection() as conn:
         if not conn.execute("DELETE FROM api_keys WHERE id = %s RETURNING id", (key_id,)).fetchone():
             raise HTTPException(404, "Key not found")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- website users
+class UserCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    email: str = Field(min_length=3, max_length=254)
+    tenant_id: str | None = Field(default=None, max_length=40)  # blank = a private tenant of their own
+    daily_limit: int | None = Field(default=None, ge=1, le=100000)
+
+
+class UserUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=100)
+    daily_limit: int | None = Field(default=None, ge=1, le=100000)
+    unlimited: bool = False
+
+
+@router.get("/users")
+def list_users():
+    with get_pool().connection() as conn:
+        return _rows(conn.execute(
+            """SELECT u.id, u.name, u.email, u.tenant_id, u.daily_limit, u.must_change_password, u.created_at,
+                      u.last_login_at, u.disabled_at,
+                      (SELECT count(*) FROM query_log q WHERE q.tenant_id = u.tenant_id AND q.created_at >= date_trunc('day', now())),
+                      (SELECT count(*) FROM query_log q WHERE q.tenant_id = u.tenant_id),
+                      (SELECT count(*) FROM documents d WHERE d.tenant_id = u.tenant_id)
+               FROM users u ORDER BY u.disabled_at IS NOT NULL, u.created_at DESC"""),
+            ["id", "name", "email", "tenant_id", "daily_limit", "must_change_password", "created_at",
+             "last_login_at", "disabled_at", "questions_today", "questions_total", "documents"])
+
+
+@router.post("/users")
+def create_user(req: UserCreate):
+    email = req.email.strip().lower()
+    if not accounts.EMAIL_RE.match(email):
+        raise HTTPException(422, "Enter a valid email address")
+    tenant = (req.tenant_id or "").strip() or "u_" + uuid.uuid4().hex[:10]
+    if not TENANT_RE.match(tenant):
+        raise HTTPException(422, "Tenant id: 2-40 letters, digits, - or _ (e.g. sharma_associates)")
+    password = accounts.temp_password()
+    with get_pool().connection() as conn:
+        if conn.execute("SELECT 1 FROM users WHERE email = %s", (email,)).fetchone():
+            raise HTTPException(409, "A user with this email already exists")
+        uid = conn.execute(
+            """INSERT INTO users (email, name, password_hash, tenant_id, daily_limit)
+               VALUES (%s, %s, %s, %s, %s) RETURNING id""",
+            (email, req.name.strip(), accounts.hash_password(password), tenant, req.daily_limit)).fetchone()[0]
+    return {"id": uid, "email": email, "tenant_id": tenant, "temporary_password": password,
+            "note": "Give this password to the user. They must change it at first sign-in. It is not shown again."}
+
+
+@router.patch("/users/{user_id}")
+def update_user(user_id: int, req: UserUpdate):
+    sets, args = [], []
+    if req.name is not None:
+        sets.append("name = %s"); args.append(req.name.strip())
+    if req.unlimited:
+        sets.append("daily_limit = NULL")
+    elif req.daily_limit is not None:
+        sets.append("daily_limit = %s"); args.append(req.daily_limit)
+    if not sets:
+        raise HTTPException(422, "Nothing to change")
+    with get_pool().connection() as conn:
+        if not conn.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = %s RETURNING id", (*args, user_id)).fetchone():
+            raise HTTPException(404, "User not found")
+    return {"ok": True}
+
+
+@router.post("/users/{user_id}/reset-password")
+def reset_user_password(user_id: int):
+    password = accounts.temp_password()
+    with get_pool().connection() as conn:
+        if not conn.execute("UPDATE users SET password_hash = %s, must_change_password = TRUE WHERE id = %s RETURNING id",
+                            (accounts.hash_password(password), user_id)).fetchone():
+            raise HTTPException(404, "User not found")
+    accounts.end_all_sessions(user_id)
+    return {"temporary_password": password}
+
+
+@router.post("/users/{user_id}/disable")
+def disable_user(user_id: int):
+    with get_pool().connection() as conn:
+        if not conn.execute("UPDATE users SET disabled_at = now() WHERE id = %s AND disabled_at IS NULL RETURNING id",
+                            (user_id,)).fetchone():
+            raise HTTPException(404, "User not found or already disabled")
+    accounts.end_all_sessions(user_id)
+    return {"ok": True}
+
+
+@router.post("/users/{user_id}/enable")
+def enable_user(user_id: int):
+    with get_pool().connection() as conn:
+        if not conn.execute("UPDATE users SET disabled_at = NULL WHERE id = %s AND disabled_at IS NOT NULL RETURNING id",
+                            (user_id,)).fetchone():
+            raise HTTPException(404, "User not found or not disabled")
+    return {"ok": True}
+
+
+@router.delete("/users/{user_id}")
+def delete_user(user_id: int):
+    """Deletes the account only. Documents stay with the tenant (delete them under User documents)."""
+    with get_pool().connection() as conn:
+        if not conn.execute("DELETE FROM users WHERE id = %s RETURNING id", (user_id,)).fetchone():
+            raise HTTPException(404, "User not found")
     return {"ok": True}
 
 

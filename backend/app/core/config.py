@@ -1,0 +1,56 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT_DIR = Path(__file__).resolve().parents[3]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT_DIR / ".env", extra="ignore")
+
+    # --- Database ---
+    database_url: str = "postgresql://propertyai:propertyai@127.0.0.1:5432/propertyai"
+
+    # --- Claude ---
+    # From .env; if empty, the SDK falls back to the ANTHROPIC_API_KEY env var / `ant auth login` profile.
+    anthropic_api_key: str | None = None
+    llm_model: str = "claude-opus-5-5"
+    llm_effort: str = "high"  # low | medium | high | xhigh | max
+    llm_max_tokens: int = 16000
+    ocr_model: str = "claude-opus-5-5"  # scanned-page transcription
+
+    # --- Embeddings ---
+    embedding_provider: str = "local"  # local | fake (tests only)
+    embedding_model: str = "BAAI/bge-m3"
+    embedding_dim: int = 1024
+
+    # --- Retrieval ---
+    retrieval_top_k: int = 8
+    retrieval_candidates: int = 30  # per search leg, before fusion
+    # Chunks below this cosine similarity are not sent to Claude. Calibrated for bge-m3 on a
+    # small sample; re-tune with evals/run_eval.py once the real acts are loaded.
+    retrieval_min_similarity: float = 0.50
+    reranker_enabled: bool = True
+    # Rewrite Hinglish / everyday questions into legal search queries before retrieval (one small Claude call).
+    query_rewrite_enabled: bool = True
+    reranker_model: str = "BAAI/bge-reranker-v2-m3"
+
+    # --- Chunking ---
+    chunk_max_chars: int = 3000
+    chunk_overlap_chars: int = 300
+
+    # --- Auth ---
+    # Comma separated "api_key:tenant_id" pairs, e.g. "k_abc123:firm_a,k_def456:firm_b"
+    api_keys: str = ""
+
+    upload_dir: Path = ROOT_DIR / "data" / "uploads"
+
+    def api_key_map(self) -> dict[str, str]:
+        pairs = [p.strip() for p in self.api_keys.split(",") if p.strip()]
+        return dict(p.split(":", 1) for p in pairs)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

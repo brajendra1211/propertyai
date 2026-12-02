@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PropertyAI — Legal Assistant</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --ink:#1d1d1b; --muted:#6b6b66; --line:#e3e3de; --accent:#1f5f4a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151514; --card:#1f1f1d; --ink:#ececea; --muted:#9a9a94; --line:#33332f; --accent:#5fb89a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0 auto 0 0; }
+  main { max-width:880px; margin:0 auto; padding:20px; }
+  input, select, textarea, button { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  button { background:var(--accent); color:#fff; border:none; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  textarea { width:100%; min-height:70px; resize:vertical; }
+  .msg { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:14px 0; }
+  .q { color:var(--muted); font-weight:600; }
+  .answer { white-space:pre-wrap; }
+  .cite { color:var(--accent); font-weight:600; font-size:12px; vertical-align:super; }
+  .sources { margin-top:10px; border-top:1px solid var(--line); padding-top:8px; font-size:13px; }
+  .sources details { margin:4px 0; }
+  .sources summary { cursor:pointer; }
+  .quote { color:var(--muted); border-left:3px solid var(--line); padding-left:8px; margin:4px 0 4px 6px; }
+  .tag { font-size:11px; border:1px solid var(--line); border-radius:4px; padding:0 4px; margin-left:4px; color:var(--muted); }
+  fieldset { border:1px solid var(--line); border-radius:10px; margin-top:24px; }
+  .err { color:#c0392b; }
+  .doc { display:flex; gap:8px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  .doc .t { margin-right:auto; }
+  button.secondary { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  .badge { display:inline-block; font-size:12px; font-weight:600; border-radius:999px; padding:1px 9px; }
+  .red { background:#fde2e0; color:#9b1c13; } .amber { background:#fff1d6; color:#8a5300; }
+  .green { background:#dff3e8; color:#16613a; } .not_assessed { background:var(--line); color:var(--muted); }
+  .high { background:#fde2e0; color:#9b1c13; } .medium { background:#fff1d6; color:#8a5300; } .low { background:#dff3e8; color:#16613a; }
+  .clause { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:8px 0; background:var(--card); }
+  .clause h4 { margin:0 0 4px; font-size:14px; display:flex; gap:8px; align-items:center; }
+  .muted { color:var(--muted); font-size:13px; }
+  .warn { color:#8a5300; font-size:12px; }
+  #report h2 { font-size:18px; margin:18px 0 6px; } #report h3 { font-size:15px; margin:16px 0 6px; }
+  @media print {
+    header, #askForm, #thread, fieldset, .noprint { display:none !important; }
+    body { background:#fff; color:#000; } .clause { break-inside:avoid; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>PropertyAI · Real Estate Legal Assistant</h1>
+  <input id="apiKey" type="password" placeholder="X-API-Key" size="18">
+  <select id="state">
+    <option value="">All India (central law)</option>
+    <option>Maharashtra</option><option>Delhi</option><option>Karnataka</option><option>Uttar Pradesh</option>
+    <option>Uttarakhand</option><option>Gujarat</option><option>Haryana</option><option>Tamil Nadu</option><option>Telangana</option>
+    <option>Rajasthan</option><option>West Bengal</option><option>Madhya Pradesh</option>
+  </select>
+</header>
+<main>
+  <form id="askForm">
+    <textarea id="question" placeholder="Apna sawaal likhiye… e.g. Builder ne possession 2 saal late diya, RERA mein mere kya rights hain?"></textarea>
+    <div class="row" style="margin-top:8px"><button id="askBtn">Ask</button></div>
+  </form>
+  <div id="thread"></div>
+
+  <fieldset>
+    <legend>Upload your document (private to you)</legend>
+    <form id="uploadForm" class="row">
+      <input type="file" id="file" accept=".pdf,.txt,.md" required>
+      <input id="docTitle" placeholder="Title, e.g. Flat 302 sale agreement" required>
+      <select id="docType">
+        <option value="agreement">Agreement for sale</option><option value="deed">Sale deed</option>
+        <option value="lease">Lease / rent agreement</option><option value="encumbrance">Encumbrance certificate</option>
+        <option value="mutation">Mutation / land record</option><option value="other">Other</option>
+      </select>
+      <button id="uploadBtn">Upload</button>
+    </form>
+    <p id="uploadStatus"></p>
+  </fieldset>
+
+  <fieldset>
+    <legend>My documents</legend>
+    <div class="row noprint" style="margin-bottom:6px">
+      <span class="muted">Report language:</span>
+      <select id="reviewLang"><option>English</option><option>Hinglish</option><option>Hindi</option></select>
+    </div>
+    <div id="docList" class="muted">Enter your API key to see your documents.</div>
+  </fieldset>
+  <div id="report"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+$("apiKey").value = localStorage.getItem("propertyai_key") || "";
+$("apiKey").addEventListener("change", () => localStorage.setItem("propertyai_key", $("apiKey").value));
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/\[(\d+)\]/g, '<span class="cite">[$1]</span>');
+
+async function call(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { "X-API-Key": $("apiKey").value, ...(opts.headers || {}) } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail ? JSON.stringify(body.detail) : res.statusText);
+  return body;
+}
+
+$("askForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const question = $("question").value.trim();
+  if (!question) return;
+  const box = document.createElement("div");
+  box.className = "msg";
+  box.innerHTML = `<div class="q">${esc(question)}</div><div class="answer">Searching the law library…</div>`;
+  $("thread").prepend(box);
+  $("askBtn").disabled = true;
+  try {
+    const r = await call("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, state: $("state").value || null }) });
+    box.querySelector(".answer").innerHTML = fmt(r.answer);
+    if (r.sources?.length) {
+      const src = r.sources.map((s) => {
+        const pages = s.page_start ? ` · p.${s.page_start}${s.page_end && s.page_end !== s.page_start ? "-" + s.page_end : ""}` : "";
+        let tag = s.is_private ? '<span class="tag">your document</span>' : (s.state ? `<span class="tag">${esc(s.state)}</span>` : '<span class="tag">Central</span>');
+        if (s.via) tag += `<span class="tag">${esc(s.via)}</span>`;
+        const quotes = s.quotes.map((q) => `<div class="quote">${esc(q)}</div>`).join("");
+        return `<details><summary>[${s.n}] ${esc(s.title)}${pages} ${tag}</summary>${quotes}</details>`;
+      }).join("");
+      box.insertAdjacentHTML("beforeend", `<div class="sources"><strong>Sources</strong>${src}</div>`);
+    }
+  } catch (err) {
+    box.querySelector(".answer").innerHTML = `<span class="err">${esc(err.message)}</span>`;
+  } finally { $("askBtn").disabled = false; }
+});
+
+$("uploadForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData();
+  fd.append("file", $("file").files[0]);
+  fd.append("title", $("docTitle").value);
+  fd.append("doc_type", $("docType").value);
+  if ($("state").value) fd.append("state", $("state").value);
+  $("uploadBtn").disabled = true;
+  $("uploadStatus").textContent = "Reading and indexing… (scanned PDFs take longer)";
+  try {
+    const r = await call("/api/documents", { method: "POST", body: fd });
+    $("uploadStatus").textContent = `Indexed as document #${r.document_id} (${r.chunks} chunks). Ab is document ke baare mein sawaal poochiye, ya neeche "Risk review" chalaiye.`;
+    loadDocs();
+  } catch (err) {
+    $("uploadStatus").innerHTML = `<span class="err">${esc(err.message)}</span>`;
+  } finally { $("uploadBtn").disabled = false; }
+});
+
+// ---------- My documents + risk review ----------
+const REVIEWABLE = new Set(["agreement", "deed", "lease"]);
+const RISK_LABEL = { red: "🔴 Risky", amber: "🟡 Review", green: "🟢 OK", not_assessed: "Not assessed" };
+
+async function loadDocs() {
+  if (!$("apiKey").value) return;
+  try {
+    const docs = (await call("/api/documents")).filter((d) => d.is_private);
+    if (!docs.length) { $("docList").textContent = "No documents uploaded yet."; return; }
+    $("docList").innerHTML = docs.map((d) => `
+      <div class="doc"><span class="t">#${d.id} · ${esc(d.title)} <span class="tag">${esc(d.doc_type)}</span></span>
+        ${REVIEWABLE.has(d.doc_type) ? `<button class="secondary" data-view="${d.id}">Last report</button>
+        <button data-review="${d.id}">Risk review</button>` : '<span class="muted">review: agreements, deeds, leases only</span>'}
+      </div>`).join("");
+  } catch (err) { $("docList").innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+}
+$("apiKey").addEventListener("change", loadDocs);
+loadDocs();
+
+$("docList").addEventListener("click", async (e) => {
+  const id = e.target.dataset.review || e.target.dataset.view;
+  if (!id) return;
+  const run = !!e.target.dataset.review;
+  e.target.disabled = true;
+  $("report").innerHTML = `<div class="msg">${run ? "Reviewing every clause against the law library… (1–3 minutes)" : "Loading…"}</div>`;
+  $("report").scrollIntoView({ behavior: "smooth" });
+  try {
+    const r = run
+      ? await call(`/api/documents/${id}/review`, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ language: $("reviewLang").value }) })
+      : await call(`/api/documents/${id}/review`);
+    renderReport(r);
+  } catch (err) {
+    $("report").innerHTML = `<div class="msg err">${esc(err.message)}</div>`;
+  } finally { e.target.disabled = false; }
+});
+
+function lawList(law) {
+  if (!law?.length) return "";
+  return `<div class="muted">Law: ${law.map((l) => esc(l.title) + (l.state ? ` (${esc(l.state)})` : "")).join("; ")}</div>`;
+}
+
+function renderReport(r) {
+  const c = r.counts || {};
+  const clauses = r.clauses.map((x) => `
+    <div class="clause">
+      <h4><span class="badge ${x.risk}">${RISK_LABEL[x.risk] || esc(x.risk)}</span>${esc(x.label)}
+        ${x.page_start ? `<span class="muted">p.${x.page_start}</span>` : ""}</h4>
+      ${x.quote ? `<div class="quote">“${esc(x.quote)}”${x.quote_verified ? "" : ' <span class="warn">⚠ quote not found verbatim in the document — check manually</span>'}</div>` : ""}
+      ${x.issue ? `<div><strong>Issue:</strong> ${esc(x.issue)}</div>` : ""}
+      ${x.recommendation ? `<div><strong>Ask for:</strong> ${esc(x.recommendation)}</div>` : ""}
+      ${lawList(x.law)}
+    </div>`).join("");
+  const missing = (r.missing_clauses || []).map((m) => `
+    <div class="clause"><h4><span class="badge red">Missing</span>${esc(m.topic)}</h4>
+      <div>${esc(m.why_it_matters)}</div>${lawList(m.law)}</div>`).join("") || '<p class="muted">None found.</p>';
+  const qs = (r.questions_for_lawyer || []).map((q) => `<li>${esc(q)}</li>`).join("");
+  const notes = [];
+  if (!r.law_sources_used) notes.push("The law library returned no relevant provisions, so this review covers drafting issues only, not legal compliance. Load the acts into the library for a full review.");
+  if (r.unverified_quotes) notes.push(`${r.unverified_quotes} quote(s) could not be matched word-for-word to the document.`);
+  if (r.dropped_law_refs) notes.push(`${r.dropped_law_refs} law reference(s) were removed because they did not match a library source.`);
+  $("report").innerHTML = `
+    <div class="msg">
+      <div class="row noprint" style="justify-content:flex-end"><button class="secondary" onclick="window.print()">Print / Save PDF</button></div>
+      <h2>Risk report: ${esc(r.document_title)}</h2>
+      <div class="muted">${esc(r.doc_type)} · ${esc(r.state || "state not specified")} · ${r.law_sources_used} law provisions checked · ${esc(r.created_at ? new Date(r.created_at).toLocaleString() : new Date().toLocaleString())}</div>
+      <p><span class="badge ${r.overall_risk}">Overall risk: ${esc(r.overall_risk)}</span>
+        &nbsp;🔴 ${c.red || 0} &nbsp;🟡 ${c.amber || 0} &nbsp;🟢 ${c.green || 0}${c.not_assessed ? ` &nbsp;· ${c.not_assessed} not assessed` : ""}</p>
+      ${notes.map((n) => `<p class="warn">⚠ ${esc(n)}</p>`).join("")}
+      <p>${esc(r.summary)}</p>
+      <h3>Clause by clause</h3>${clauses}
+      <h3>Missing protections</h3>${missing}
+      ${qs ? `<h3>Questions for your lawyer</h3><ul>${qs}</ul>` : ""}
+      <p class="muted">This report is legal information generated by software, not legal advice. Have a property lawyer review it before you sign or act on it.</p>
+    </div>`;
+}
+</script>
+</body>
+</html>

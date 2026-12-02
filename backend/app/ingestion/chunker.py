@@ -57,6 +57,11 @@ CLAUSE_WORD_RE = re.compile(
     re.MULTILINE,
 )
 
+# A short line opening the forms: "FORM 'A'", "FORM-1", "ANNEXURE-I", "Form “M”".
+FORMS_RE = re.compile(
+    r"^[ \t]*(?:FORM|Form|ANNEXURE|Annexure|APPENDIX|Appendix)[ \t]*[-–—:]?[ \t]*[‘'“\"]?[A-Z0-9]{1,4}[’'”\"]?[ \t]*$",
+    re.MULTILINE,
+)
 PARA_BREAK_RE = re.compile(r"\n[ \t]*\n")
 SUBSECTION_RE = re.compile(r"\n[ \t]*\(\d{1,3}[A-Za-z]?\)")
 
@@ -115,25 +120,46 @@ def _drop_toc(found: list[_Heading]) -> tuple[list[_Heading], bool]:
     return found, False
 
 
-def _statute_headings(text: str) -> tuple[list[_Heading], bool]:
-    headed = [_Heading(m.start(), m.end(), m["num"], m["head"].strip()) for m in SECTION_RE.finditer(text)]
-    headed, had_toc = _drop_toc(headed)
-    candidates = [(_longest_chain(headed), had_toc)]
+def _sequence_score(chain: list[_Heading]) -> int:
+    """How many steps go to the next number (or 15 -> 15A). Real section sequences score high;
+    chains stitched together from numbered lists in forms repeat and jump."""
+    score = 0
+    for a, b in zip(chain, chain[1:]):
+        step = _int(b.num) - _int(a.num)
+        if step == 1 or (step == 0 and a.num != b.num):
+            score += 1
+    return score
 
-    for rx in (GAZETTE_RE, MARGIN_DASH_RE):
-        found = []
-        for m in rx.finditer(text):
-            margin = (m.groupdict().get("margin") or "").strip()
-            head = margin if re.search(r"[A-Za-z]{4}", margin) else _snippet(m["head"])
-            found.append(_Heading(m.start(), m.start("head"), m["num"], head))
-        candidates.append((_longest_chain(found), False))
 
-    # Prefer real headings unless another layout explains clearly more of the document.
-    best, toc = candidates[0]
-    for chain, t in candidates[1:]:
-        if len(chain) > max(len(best) * 1.5, len(best) + 2):
-            best, toc = chain, t
-    return best, toc
+def _statute_headings(text: str) -> tuple[list[_Heading], bool, int]:
+    """-> (headings, had_toc, end of the statute body; forms and annexures follow it)."""
+    headed = {m.start(): _Heading(m.start(), m.end(), m["num"], m["head"].strip()) for m in SECTION_RE.finditer(text)}
+    numbered = dict(headed)  # bare-act headings, plus Gazette lines whose heading is a dropped margin note
+    for m in GAZETTE_RE.finditer(text):
+        numbered.setdefault(m.start(), _Heading(m.start(), m.start("head"), m["num"], _snippet(m["head"])))
+    margin_dash = []
+    for m in MARGIN_DASH_RE.finditer(text):
+        margin = (m["margin"] or "").strip()
+        head = margin if re.search(r"[A-Za-z]{4}", margin) else _snippet(m["head"])
+        margin_dash.append(_Heading(m.start(), m.start("head"), m["num"], head))
+    if not numbered and not margin_dash:
+        return [], False, len(text)
+
+    # Forms and annexures after the last rule have numbered lists of their own; cut them off.
+    starts = sorted(h.start for h in [*numbered.values(), *margin_dash])
+    body_end = len(text)
+    for m in FORMS_RE.finditer(text):
+        if bisect.bisect_left(starts, m.start()) >= 3:  # some provisions come before it
+            body_end = m.start()
+            break
+
+    candidates = []
+    for found in (sorted(numbered.values(), key=lambda h: h.start), margin_dash):
+        found, toc = _drop_toc([h for h in found if h.start < body_end])
+        chain = _longest_chain(found)
+        candidates.append((_sequence_score(chain), len(chain), chain, toc))
+    _, _, best, toc = max(candidates, key=lambda c: (c[0], c[1]))
+    return best, toc, body_end
 
 
 def _clause_headings(text: str) -> list[_Heading]:
@@ -217,8 +243,9 @@ def chunk_pages(
     statute = doc_type in STATUTE_TYPES
     label = "Rule" if doc_type in {"rules", "regulations"} else ("Section" if statute else "Clause")
 
+    body_end = len(text)
     if statute:
-        headings, had_toc = _statute_headings(text)
+        headings, had_toc, body_end = _statute_headings(text)
     else:
         headings, had_toc = _clause_headings(text), False
 
@@ -228,8 +255,10 @@ def chunk_pages(
         if not had_toc and text[: headings[0].start].strip():
             spans.append((0, headings[0].start, None, "Preamble"))
         for i, h in enumerate(headings):
-            end = headings[i + 1].start if i + 1 < len(headings) else len(text)
+            end = headings[i + 1].start if i + 1 < len(headings) else body_end
             spans.append((h.start, end, f"{label} {h.num}", h.head))
+        if body_end < len(text):
+            spans.append((body_end, len(text), None, "Forms and annexures"))
     else:
         spans.append((0, len(text), None, None))
 

@@ -116,3 +116,12 @@ def test_headings_without_space_after_number():
             "4.Patwaris to be public servants—All Patwaris shall be deemed public servants.\n")
     refs = [r for r, _ in _refs(text) if r]
     assert refs == ["Section 1", "Section 2", "Section 3", "Section 4"]
+
+
+def test_numbered_lists_in_forms_do_not_become_rules():
+    names = ["Short title", "Definitions", "Registration", "Interest payable", "Refund", "Complaints", "Appeals", "Fees"]
+    rules = "".join(f"{h} {n}-(1) The text of rule {n} says something about allottees.\n" for n, h in enumerate(names, 1))
+    forms = "FORM 'A'\n" + "".join(f"{n}. Particulars item {n}:\n" for n in range(1, 40))
+    refs = _refs("NOTIFICATION\n" + rules + forms, "rules")
+    assert [r for r, _ in refs if r] == [f"Rule {n}" for n in range(1, 9)]
+    assert refs[-1] == (None, "Forms and annexures")

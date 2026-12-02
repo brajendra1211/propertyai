@@ -77,6 +77,17 @@ systemctl restart propertyai               # only if backend code changed
 
 If `requirements.txt` changed, run `.venv/bin/pip install -r requirements.txt` in `backend/` (as `pronestolegal`) before restarting.
 
+## Admin panel (`/admin`)
+
+Sign in with `ADMIN_PASSWORD` from `.env` (empty = panel disabled). From the panel:
+
+- **API keys:** create a key per firm/user (tenant), set a daily limit on questions + reviews, revoke,
+  restore or delete. Only a hash is stored; the key is shown once. Keys in `API_KEYS` keep working.
+- **Law library:** upload an act/rules PDF with its state and citation name; it loads in the background.
+  "Sections" shows how it was split, to check before relying on it. Delete removes it from answers.
+- **User documents**, **Questions log** (filter "not in library" to see which acts are missing) and
+  **Settings** (answer effort, sources per answer, relevance floor, query rewriting, reranker).
+
 ## Tests and evals
 
 ```

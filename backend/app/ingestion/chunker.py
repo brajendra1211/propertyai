@@ -62,6 +62,7 @@ FORMS_RE = re.compile(
     r"^[ \t]*(?:FORM|Form|ANNEXURE|Annexure|APPENDIX|Appendix)[ \t]*[-–—:]?[ \t]*[‘'“\"]?[A-Z0-9]{1,4}[’'”\"]?[ \t]*$",
     re.MULTILINE,
 )
+TOC_MAX_AVG_LINE = 200  # chars per entry; real sections are far longer
 PARA_BREAK_RE = re.compile(r"\n[ \t]*\n")
 SUBSECTION_RE = re.compile(r"\n[ \t]*\(\d{1,3}[A-Za-z]?\)")
 
@@ -116,7 +117,12 @@ def _drop_toc(found: list[_Heading]) -> tuple[list[_Heading], bool]:
     first = _int(found[0].num)
     for i in range(1, len(found)):
         if _int(found[i].num) == first and _int(found[i - 1].num) > first:
-            return found[i:], True
+            # A table of contents is one short line per heading. Numbering that restarts after
+            # full sections (a schedule listing "1. The Railways Act, 1989" at the end) is not one.
+            avg_gap = (found[i].start - found[0].start) / i
+            if avg_gap <= TOC_MAX_AVG_LINE:
+                return found[i:], True
+            return found, False
     return found, False
 
 

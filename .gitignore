@@ -6,3 +6,5 @@ __pycache__/
 pytest-cache-files-*/
 data/uploads/
 data/laws/*.pdf
+data/ocr_cache/
+data/laws/admin_uploads/

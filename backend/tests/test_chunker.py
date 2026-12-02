@@ -125,3 +125,11 @@ def test_numbered_lists_in_forms_do_not_become_rules():
     refs = _refs("NOTIFICATION\n" + rules + forms, "rules")
     assert [r for r, _ in refs if r] == [f"Rule {n}" for n in range(1, 9)]
     assert refs[-1] == (None, "Forms and annexures")
+
+
+def test_numbered_schedule_at_the_end_is_not_mistaken_for_a_toc():
+    body = "".join(f"{n}. Heading number {n}.—(1) " + "The appropriate Government shall do things. " * 12 + "\n"
+                   for n in range(1, 12))
+    schedule = "THE FOURTH SCHEDULE\n1. The Railways Act, 1989 (24 of 1989).\n2. The Electricity Act, 2003.\n3. The National Highways Act.\n"
+    refs = [r for r, _ in _refs("THE SAMPLE ACT\n" + body + schedule) if r]
+    assert refs[:11] == [f"Section {n}" for n in range(1, 12)]

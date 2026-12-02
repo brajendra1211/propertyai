@@ -5,20 +5,24 @@ scanned images, so they are sent to Claude page by page for transcription,
 which handles Hindi / Marathi / other Indian scripts as well as English.
 """
 import base64
+import hashlib
 import io
+import json
 import logging
 import re
 from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
 
-from app.core.config import get_settings
+from app.core.config import ROOT_DIR, get_settings
 from app.llm.claude_client import create_message, response_text
 
 log = logging.getLogger(__name__)
 
 MIN_CHARS_PER_PAGE = 40
 SUPPORTED_SUFFIXES = {".pdf", ".txt", ".md"}
+# OCR results per file (by content hash), so loading a document again does not pay for OCR again.
+OCR_CACHE_DIR = ROOT_DIR / "data" / "ocr_cache"
 
 OCR_PROMPT = (
     "This is one page of an Indian property / legal document. Transcribe all of its text verbatim, "
@@ -85,11 +89,21 @@ def extract_pages(path: Path, ocr: bool = True) -> list[tuple[int, str]]:
         return [(1, path.read_text(encoding="utf-8"))]
 
     reader = PdfReader(str(path))
+    cache_file = OCR_CACHE_DIR / (hashlib.sha256(path.read_bytes()).hexdigest() + ".json")
+    cache: dict[str, str] = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.exists() else {}
     pages: list[tuple[int, str]] = []
     for i, page in enumerate(reader.pages):
         text = (page.extract_text() or "").strip()
         if ocr and (len(text) < MIN_CHARS_PER_PAGE or looks_garbled(text)):
-            log.info("Page %s of %s is scanned or has an unreadable text layer; running OCR", i + 1, path.name)
-            text = _ocr_page(reader, i).strip()
+            if str(i) not in cache:
+                log.info("Page %s of %s is scanned or has an unreadable text layer; running OCR", i + 1, path.name)
+                ocr_text = _ocr_page(reader, i).strip()
+                if not ocr_text:  # declined or empty: try again next time, don't cache
+                    pages.append((i + 1, text))
+                    continue
+                cache[str(i)] = ocr_text
+                OCR_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                cache_file.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+            text = cache[str(i)]
         pages.append((i + 1, text))
     return pages

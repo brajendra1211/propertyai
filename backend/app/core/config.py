@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # --- Auth ---
     # Comma separated "api_key:tenant_id" pairs, e.g. "k_abc123:firm_a,k_def456:firm_b"
     api_keys: str = ""
+    # Admin panel at /admin. Empty = admin panel disabled.
+    admin_password: str = ""
+    admin_session_hours: int = 12
 
     upload_dir: Path = ROOT_DIR / "data" / "uploads"
 

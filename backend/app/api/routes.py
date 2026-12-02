@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
-from app.core.security import Principal, get_principal
+from app.core.security import Principal, check_quota, get_principal
 from app.db import get_pool
 from app.features.qa import answer_question
 from app.features.review import latest_review, review_document
@@ -34,6 +34,7 @@ class AskRequest(BaseModel):
 
 @router.post("/ask")
 def ask(req: AskRequest, who: Principal = Depends(get_principal)):
+    check_quota(who)
     filters = SearchFilters(state=req.state or None, as_of=req.as_of, doc_types=req.doc_types or None,
                             document_ids=req.document_ids or None)
     try:
@@ -101,6 +102,7 @@ class ReviewRequest(BaseModel):
 @router.post("/documents/{doc_id}/review")
 def review(doc_id: int, req: ReviewRequest | None = None, who: Principal = Depends(get_principal)):
     """Clause-by-clause risk report for an agreement, deed or lease. Takes 1-3 minutes."""
+    check_quota(who)
     try:
         return review_document(doc_id, who.tenant_id, (req or ReviewRequest()).language)
     except LookupError:

@@ -63,3 +63,31 @@ CREATE TABLE IF NOT EXISTS query_log (
     output_tokens INT,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- API keys issued from the admin panel. Only a SHA-256 hash is stored; the key is shown once.
+CREATE TABLE IF NOT EXISTS api_keys (
+    id            BIGSERIAL PRIMARY KEY,
+    name          TEXT NOT NULL,         -- who it is for ("Sharma & Associates")
+    tenant_id     TEXT NOT NULL,         -- whose documents the key can see
+    key_hash      TEXT NOT NULL UNIQUE,
+    key_prefix    TEXT NOT NULL,         -- first characters, to recognise a key in the list
+    daily_limit   INT,                   -- questions + reviews per day; NULL = unlimited
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at  TIMESTAMPTZ,
+    revoked_at    TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS admin_sessions (
+    token_hash    TEXT PRIMARY KEY,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at    TIMESTAMPTZ NOT NULL
+);
+
+-- Settings changed from the admin panel; they override .env until removed.
+CREATE TABLE IF NOT EXISTS app_settings (
+    key           TEXT PRIMARY KEY,
+    value         JSONB NOT NULL,
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS query_log_tenant_time_idx ON query_log (tenant_id, created_at DESC);

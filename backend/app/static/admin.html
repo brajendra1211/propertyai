@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>PropertyAI — Admin</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --ink:#1d1d1b; --muted:#6b6b66; --line:#e3e3de; --accent:#1f5f4a; --soft:#eef4f1; --danger:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151514; --card:#1f1f1d; --ink:#ececea; --muted:#9a9a94; --line:#33332f; --accent:#5fb89a; --soft:#1d2a25; --danger:#f2867e; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  input, select, textarea, button { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:7px 10px; }
+  button { background:var(--accent); color:#fff; border:none; cursor:pointer; white-space:nowrap; }
+  button:disabled { opacity:.5; cursor:wait; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  button.danger { background:transparent; color:var(--danger); border:1px solid var(--danger); }
+  button.small { padding:3px 9px; font-size:12px; }
+  a { color:var(--accent); }
+  .layout { display:grid; grid-template-columns:210px 1fr; min-height:100vh; }
+  nav { border-right:1px solid var(--line); padding:18px 12px; background:var(--card); }
+  nav h1 { font-size:16px; margin:0 8px 18px; }
+  nav a { display:block; padding:7px 10px; border-radius:8px; color:var(--ink); text-decoration:none; margin-bottom:2px; }
+  nav a.active { background:var(--soft); color:var(--accent); font-weight:600; }
+  nav .bottom { margin-top:24px; padding:0 8px; }
+  main { padding:24px 28px; max-width:1200px; min-width:0; }
+  h2 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .card h3 { margin:0 0 10px; font-size:15px; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:12px; margin-bottom:16px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .stat .v { font-size:24px; font-weight:650; font-variant-numeric:tabular-nums; }
+  .stat .l { color:var(--muted); font-size:12px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .scroll { overflow-x:auto; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:end; }
+  .row label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
+  .pill { display:inline-block; font-size:11px; border-radius:999px; padding:1px 8px; background:var(--soft); color:var(--accent); font-weight:600; }
+  .pill.off { background:var(--line); color:var(--muted); }
+  .pill.bad { background:#fde2e0; color:#9b1c13; }
+  .muted { color:var(--muted); font-size:12px; }
+  .err { color:var(--danger); }
+  .keybox { font-family:ui-monospace, Consolas, monospace; background:var(--soft); border:1px dashed var(--accent); border-radius:8px; padding:10px; word-break:break-all; margin:8px 0; }
+  .bars { display:flex; align-items:end; gap:4px; height:90px; }
+  .bars div { flex:1; background:var(--accent); border-radius:3px 3px 0 0; min-height:2px; position:relative; }
+  .bars div span { position:absolute; bottom:-18px; left:50%; transform:translateX(-50%); font-size:10px; color:var(--muted); }
+  .login { max-width:360px; margin:12vh auto; }
+  .hidden { display:none !important; }
+  .q { max-width:460px; }
+  .setting { display:grid; grid-template-columns:1fr 220px 90px; gap:12px; align-items:center; padding:10px 0; border-bottom:1px solid var(--line); }
+  #toast { position:fixed; bottom:18px; right:18px; background:var(--ink); color:var(--bg); padding:9px 14px; border-radius:8px; opacity:0; transition:opacity .2s; pointer-events:none; }
+  #toast.show { opacity:.95; }
+  @media (max-width: 760px) { .layout { grid-template-columns:1fr; } nav { border-right:none; border-bottom:1px solid var(--line); } .setting { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+
+<div id="loginView" class="login card hidden">
+  <h2>PropertyAI Admin</h2>
+  <p class="sub">Sign in with the admin password.</p>
+  <form id="loginForm" class="row">
+    <input id="pw" type="password" placeholder="Admin password" autocomplete="current-password" style="flex:1" required>
+    <button>Sign in</button>
+  </form>
+  <p id="loginErr" class="err"></p>
+</div>
+
+<div id="app" class="layout hidden">
+  <nav>
+    <h1>PropertyAI Admin</h1>
+    <a href="#overview" data-view="overview">Overview</a>
+    <a href="#keys" data-view="keys">API keys</a>
+    <a href="#library" data-view="library">Law library</a>
+    <a href="#documents" data-view="documents">User documents</a>
+    <a href="#queries" data-view="queries">Questions log</a>
+    <a href="#settings" data-view="settings">Settings</a>
+    <div class="bottom">
+      <p><a href="/" target="_blank">Open the app ↗</a></p>
+      <button class="ghost small" id="logoutBtn">Sign out</button>
+    </div>
+  </nav>
+  <main id="main"></main>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtDate = v => v ? new Date(v).toLocaleString("en-IN", {dateStyle:"medium", timeStyle:"short"}) : "—";
+const fmtNum = v => Number(v || 0).toLocaleString("en-IN");
+const STATES = ["Uttar Pradesh","Delhi","Haryana","Uttarakhand","Maharashtra","Karnataka","Gujarat","Rajasthan","Punjab",
+  "Madhya Pradesh","Tamil Nadu","Telangana","West Bengal","Bihar","Kerala","Andhra Pradesh","Odisha","Goa","Himachal Pradesh",
+  "Jharkhand","Chhattisgarh","Assam","Jammu and Kashmir","Chandigarh"];
+
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 2600); }
+
+async function api(path, opts = {}) {
+  const init = { credentials: "same-origin", ...opts };
+  if (opts.json !== undefined) { init.method = init.method || "POST"; init.headers = {"Content-Type": "application/json"}; init.body = JSON.stringify(opts.json); }
+  const r = await fetch("/admin/api" + path, init);
+  if (r.status === 401 && path !== "/login") { showLogin(); throw new Error("Please sign in again"); }
+  const data = r.headers.get("content-type")?.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((data && data.detail && (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail))) || r.statusText);
+  return data;
+}
+
+function showLogin() { $("#app").classList.add("hidden"); $("#loginView").classList.remove("hidden"); $("#pw").focus(); }
+function showApp() { $("#loginView").classList.add("hidden"); $("#app").classList.remove("hidden"); route(); }
+
+$("#loginForm").onsubmit = async e => {
+  e.preventDefault(); $("#loginErr").textContent = "";
+  try { await api("/login", { json: { password: $("#pw").value } }); $("#pw").value = ""; showApp(); }
+  catch (err) { $("#loginErr").textContent = err.message; }
+};
+$("#logoutBtn").onclick = async () => { await api("/logout", { method: "POST" }).catch(() => {}); showLogin(); };
+
+const views = {};
+let jobTimer = null;
+function route() {
+  const v = (location.hash || "#overview").slice(1);
+  document.querySelectorAll("nav a[data-view]").forEach(a => a.classList.toggle("active", a.dataset.view === v));
+  clearInterval(jobTimer);
+  $("#main").onclick = null;
+  (views[v.split("?")[0]] || views.overview)().catch(err => { $("#main").innerHTML = `<p class="err">${esc(err.message)}</p>`; });
+}
+window.addEventListener("hashchange", route);
+
+/* ---------------- Overview ---------------- */
+views.overview = async () => {
+  const o = await api("/overview");
+  const max = Math.max(1, ...o.questions_per_day.map(d => d.questions));
+  $("#main").innerHTML = `
+    <h2>Overview</h2><p class="sub">Last 7 days unless noted.</p>
+    <div class="stats">
+      ${stat(o.questions_today, "Questions today")}
+      ${stat(o.questions_7d, "Questions (7 days)")}
+      ${stat(o.no_source_answers_7d, "Answered “not in library”")}
+      ${stat(o.reviews_7d, "Agreement reviews")}
+      ${stat(fmtNum(o.tokens_in_7d) + " / " + fmtNum(o.tokens_out_7d), "Claude tokens in / out")}
+      ${stat(o.keys_active, "Active API keys")}
+      ${stat(o.law_documents, "Law library documents")}
+      ${stat(o.user_documents, "User documents")}
+    </div>
+    <div class="card"><h3>Questions per day (14 days)</h3>
+      <div class="bars" style="margin-bottom:22px">${o.questions_per_day.map(d =>
+        `<div style="height:${Math.round(d.questions / max * 100)}%" title="${esc(d.day)}: ${d.questions}"><span>${esc(d.day.slice(8))}</span></div>`).join("")}</div>
+    </div>
+    <div class="card"><h3>Law library by state</h3>
+      ${o.law_by_state.length ? `<table>${o.law_by_state.map(s => `<tr><td>${esc(s.state)}</td><td class="num">${s.documents}</td></tr>`).join("")}</table>`
+        : `<p class="muted">Library is empty. Add acts under Law library.</p>`}
+      ${o.jobs_running ? `<p class="muted">${o.jobs_running} document(s) loading now.</p>` : ""}
+    </div>`;
+};
+const stat = (v, l) => `<div class="stat"><div class="v">${typeof v === "number" ? fmtNum(v) : esc(v)}</div><div class="l">${esc(l)}</div></div>`;
+
+/* ---------------- API keys ---------------- */
+views.keys = async () => {
+  const keys = await api("/keys");
+  $("#main").innerHTML = `
+    <h2>API keys</h2>
+    <p class="sub">Each key belongs to a tenant (a firm or user). A tenant only sees its own uploaded documents plus the shared law library.
+      Keys with the same tenant id share documents and the daily limit count.</p>
+    <div class="card"><h3>Create a key</h3>
+      <form id="newKey" class="row">
+        <label>Name<input name="name" required placeholder="Sharma & Associates" maxlength="100"></label>
+        <label>Tenant id<input name="tenant_id" required placeholder="sharma_associates" pattern="[A-Za-z0-9_\\-]{2,40}"></label>
+        <label>Daily limit (blank = unlimited)<input name="daily_limit" type="number" min="1" placeholder="e.g. 50"></label>
+        <button>Create key</button>
+      </form>
+      <div id="newKeyOut"></div>
+    </div>
+    <div class="card scroll"><table>
+      <tr><th>Name</th><th>Tenant</th><th>Key</th><th class="num">Today</th><th class="num">Total</th><th>Daily limit</th><th>Last used</th><th>Status</th><th></th></tr>
+      ${keys.map(k => `<tr>
+        <td>${esc(k.name)}</td><td><code>${esc(k.tenant_id)}</code></td><td><code>${esc(k.key_prefix)}</code></td>
+        <td class="num">${k.source === "env" ? "—" : fmtNum(k.questions_today)}</td>
+        <td class="num">${k.source === "env" ? "—" : fmtNum(k.questions_total)}</td>
+        <td>${k.source === "env" ? "—" : `<input type="number" min="1" value="${k.daily_limit ?? ""}" placeholder="∞" style="width:80px" data-limit="${k.id}">`}</td>
+        <td class="muted">${k.source === "env" ? "—" : fmtDate(k.last_used_at)}</td>
+        <td>${k.source === "env" ? `<span class="pill off">.env</span>` : k.revoked_at ? `<span class="pill bad">revoked</span>` : `<span class="pill">active</span>`}</td>
+        <td>${k.source === "env" ? `<span class="muted">edit .env</span>` : k.revoked_at
+            ? `<button class="ghost small" data-restore="${k.id}">Restore</button> <button class="danger small" data-del="${k.id}">Delete</button>`
+            : `<button class="danger small" data-revoke="${k.id}">Revoke</button>`}</td></tr>`).join("")}
+    </table></div>`;
+
+  $("#newKey").onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const body = { name: f.get("name"), tenant_id: f.get("tenant_id"), daily_limit: f.get("daily_limit") ? Number(f.get("daily_limit")) : null };
+    try {
+      const r = await api("/keys", { json: body });
+      $("#newKeyOut").innerHTML = `<p><b>New key for ${esc(body.name)}</b> — copy it now, it will not be shown again:</p>
+        <div class="keybox" id="theKey">${esc(r.key)}</div><button class="ghost small" id="copyKey">Copy</button>`;
+      $("#copyKey").onclick = () => navigator.clipboard.writeText(r.key).then(() => toast("Copied"));
+      e.target.reset();
+      const keepOut = $("#newKeyOut").innerHTML;
+      await views.keys(); $("#newKeyOut").innerHTML = keepOut;
+      $("#copyKey").onclick = () => navigator.clipboard.writeText(r.key).then(() => toast("Copied"));
+    } catch (err) { toast(err.message); }
+  };
+  $("#main").onclick = async e => {
+    const b = e.target.closest("button"); if (!b) return;
+    try {
+      if (b.dataset.revoke && confirm("Revoke this key? Apps using it stop working immediately.")) { await api(`/keys/${b.dataset.revoke}/revoke`, { method: "POST" }); toast("Revoked"); }
+      else if (b.dataset.restore) { await api(`/keys/${b.dataset.restore}/restore`, { method: "POST" }); toast("Restored"); }
+      else if (b.dataset.del && confirm("Delete this key permanently?")) { await api(`/keys/${b.dataset.del}`, { method: "DELETE" }); toast("Deleted"); }
+      else return;
+      views.keys();
+    } catch (err) { toast(err.message); }
+  };
+  document.querySelectorAll("[data-limit]").forEach(inp => inp.onchange = async () => {
+    const v = inp.value.trim();
+    try { await api(`/keys/${inp.dataset.limit}`, { method: "PATCH", json: v ? { daily_limit: Number(v) } : { unlimited: true } }); toast("Limit saved"); }
+    catch (err) { toast(err.message); }
+  });
+};
+
+/* ---------------- Law library ---------------- */
+views.library = async () => {
+  const [docs, jobs] = await Promise.all([api("/library"), api("/jobs")]);
+  $("#main").innerHTML = `
+    <h2>Law library</h2>
+    <p class="sub">Shared acts and rules every user's answers are based on. Answers only use what is here.</p>
+    <div class="card"><h3>Add an act or rules (PDF / TXT)</h3>
+      <form id="lawForm" class="row">
+        <label>File<input type="file" name="file" accept=".pdf,.txt,.md" required></label>
+        <label style="flex:1;min-width:260px">Full title<input name="title" required placeholder="The Haryana Real Estate (Regulation and Development) Rules, 2017"></label>
+        <label>Short name (cited)<input name="act_name" placeholder="Haryana RERA Rules 2017"></label>
+        <label>Type<select name="doc_type">
+          <option value="act">Act</option><option value="rules">Rules</option><option value="regulations">Regulations</option>
+          <option value="notification">Notification</option><option value="circular">Circular</option>
+          <option value="judgment">Judgment</option><option value="other">Other (cite by page)</option></select></label>
+        <label>State<select name="state"><option value="">Central / all-India</option>${STATES.map(s => `<option>${s}</option>`).join("")}</select></label>
+        <label>In force from<input type="date" name="valid_from"></label>
+        <label>Source URL<input name="source_url" type="url" placeholder="https://..."></label>
+        <button>Upload and load</button>
+      </form>
+      <p class="muted">Loading runs in the background (a 40-page act takes 10–20 minutes on this server). Scanned pages are read with Claude OCR.
+        After it finishes, open “Sections” to check the act was split into the right sections.</p>
+      <div id="jobs"></div>
+    </div>
+    <div class="card scroll"><table>
+      <tr><th>Title</th><th>Type</th><th>State</th><th class="num">Sections</th><th class="num">Chunks</th><th class="num">Pages</th><th>Added</th><th></th></tr>
+      ${docs.map(d => `<tr>
+        <td>${esc(d.title)}${d.act_name ? `<div class="muted">cited as ${esc(d.act_name)}</div>` : ""}${d.source_url ? `<div class="muted"><a href="${esc(d.source_url)}" target="_blank" rel="noopener noreferrer">source</a></div>` : ""}</td>
+        <td>${esc(d.doc_type)}</td><td>${esc(d.state || "Central")}</td>
+        <td class="num">${d.sections}</td><td class="num">${d.chunks}</td><td class="num">${d.pages ?? "—"}</td>
+        <td class="muted">${fmtDate(d.created_at)}</td>
+        <td><button class="ghost small" data-sections="${d.id}">Sections</button> <button class="danger small" data-dellaw="${d.id}" data-title="${esc(d.title)}">Delete</button></td>
+      </tr><tr class="hidden" id="sec${d.id}"><td colspan="8"></td></tr>`).join("") || `<tr><td colspan="8" class="muted">No documents yet.</td></tr>`}
+    </table></div>`;
+  renderJobs(jobs);
+  if (jobs.some(j => j.status === "queued" || j.status === "running")) pollJobs();
+
+  $("#lawForm").onsubmit = async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector("button"); btn.disabled = true;
+    const fd = new FormData(e.target);
+    for (const k of ["valid_from", "state", "act_name", "source_url"]) if (!fd.get(k)) fd.delete(k);
+    try { await api("/library", { method: "POST", body: fd }); toast("Uploaded — loading in background"); e.target.reset(); views.library(); }
+    catch (err) { toast(err.message); } finally { btn.disabled = false; }
+  };
+  $("#main").onclick = async e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.sections) {
+      const row = $("#sec" + b.dataset.sections);
+      if (!row.classList.contains("hidden")) { row.classList.add("hidden"); return; }
+      const secs = await api(`/library/${b.dataset.sections}/sections`).catch(err => { toast(err.message); return null; });
+      if (!secs) return;
+      row.firstElementChild.innerHTML = `<div style="max-height:380px;overflow:auto"><table>
+        <tr><th>Section</th><th>Heading</th><th class="num">Pages</th><th>Starts with</th></tr>
+        ${secs.map(s => `<tr><td>${esc(s.section_ref || "—")}</td><td>${esc(s.heading || "")}</td>
+          <td class="num">${s.page_start ?? ""}${s.page_end && s.page_end !== s.page_start ? "–" + s.page_end : ""}</td>
+          <td class="muted">${esc(s.opening)}</td></tr>`).join("")}</table></div>`;
+      row.classList.remove("hidden");
+    } else if (b.dataset.dellaw) {
+      if (!confirm(`Delete “${b.dataset.title}” from the library? Answers will stop citing it.`)) return;
+      try { await api(`/library/${b.dataset.dellaw}`, { method: "DELETE" }); toast("Deleted"); views.library(); } catch (err) { toast(err.message); }
+    }
+  };
+};
+function renderJobs(jobs) {
+  const el = $("#jobs"); if (!el) return;
+  el.innerHTML = jobs.length ? `<table>${jobs.slice(0, 8).map(j => `<tr><td>${esc(j.title)}</td>
+    <td>${j.status === "done" ? `<span class="pill">loaded · ${j.chunks} chunks</span>` : j.status === "failed" ? `<span class="pill bad">failed</span> <span class="muted">${esc(j.error)}</span>` : `<span class="pill off">${esc(j.status)}…</span>`}</td>
+    <td class="muted">${fmtDate(j.queued_at)}</td></tr>`).join("")}</table>` : "";
+}
+function pollJobs() {
+  clearInterval(jobTimer);
+  jobTimer = setInterval(async () => {
+    const jobs = await api("/jobs").catch(() => []);
+    renderJobs(jobs);
+    if (!jobs.some(j => j.status === "queued" || j.status === "running")) { clearInterval(jobTimer); views.library(); }
+  }, 8000);
+}
+
+/* ---------------- User documents ---------------- */
+views.documents = async () => {
+  const docs = await api("/documents");
+  $("#main").innerHTML = `
+    <h2>User documents</h2><p class="sub">Agreements, deeds and leases uploaded by users. Each is visible only to its tenant.</p>
+    <div class="card scroll"><table>
+      <tr><th>Title</th><th>Tenant</th><th>Type</th><th>State</th><th class="num">Chunks</th><th class="num">Reviews</th><th>Uploaded</th><th></th></tr>
+      ${docs.map(d => `<tr><td>${esc(d.title)}</td><td><code>${esc(d.tenant_id)}</code></td><td>${esc(d.doc_type)}</td><td>${esc(d.state || "—")}</td>
+        <td class="num">${d.chunks}</td><td class="num">${d.reviews}</td><td class="muted">${fmtDate(d.created_at)}</td>
+        <td><button class="danger small" data-deldoc="${d.id}">Delete</button></td></tr>`).join("") || `<tr><td colspan="8" class="muted">No user documents.</td></tr>`}
+    </table></div>`;
+  $("#main").onclick = async e => {
+    const b = e.target.closest("button[data-deldoc]"); if (!b) return;
+    if (!confirm("Delete this user document and its reviews?")) return;
+    try { await api(`/documents/${b.dataset.deldoc}`, { method: "DELETE" }); toast("Deleted"); views.documents(); } catch (err) { toast(err.message); }
+  };
+};
+
+/* ---------------- Questions log ---------------- */
+views.queries = async () => {
+  const params = new URLSearchParams(location.hash.split("?")[1] || "");
+  const ns = params.get("ns") === "1";
+  const rows = await api(`/queries?limit=200${ns ? "&no_source_only=true" : ""}`);
+  $("#main").innerHTML = `
+    <h2>Questions log</h2>
+    <p class="sub">Every question, who asked it and how many law sources were found. Questions with 0 sources show which acts are missing from the library.</p>
+    <p><label><input type="checkbox" id="nsOnly" ${ns ? "checked" : ""}> Only “not in library” answers</label></p>
+    <div class="card scroll"><table>
+      <tr><th>When</th><th>Tenant</th><th>Question</th><th>State</th><th class="num">Sources</th><th class="num">Tokens in/out</th></tr>
+      ${rows.map(r => `<tr><td class="muted">${fmtDate(r.created_at)}</td><td><code>${esc(r.tenant_id)}</code></td>
+        <td class="q">${esc(r.question)}</td><td>${esc(r.state || "")}</td>
+        <td class="num">${r.sources ? r.sources : `<span class="pill bad">0</span>`}</td>
+        <td class="num muted">${r.input_tokens ? fmtNum(r.input_tokens) + " / " + fmtNum(r.output_tokens) : "—"}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">No questions yet.</td></tr>`}
+    </table></div>`;
+  $("#nsOnly").onchange = e => { location.hash = e.target.checked ? "#queries?ns=1" : "#queries"; };
+};
+
+/* ---------------- Settings ---------------- */
+views.settings = async () => {
+  const s = await api("/settings");
+  $("#main").innerHTML = `
+    <h2>Settings</h2><p class="sub">Changes apply immediately to every user. “Reset” returns to the value in .env.</p>
+    <div class="card">${s.editable.map(x => `<div class="setting">
+      <div><b>${esc(x.label)}</b> ${x.overridden ? `<span class="pill">changed</span>` : ""}<div class="muted">${esc(x.help)} Default: ${esc(x.default)}</div></div>
+      <div>${input(x)}</div>
+      <div>${x.overridden ? `<button class="ghost small" data-reset="${esc(x.key)}">Reset</button>` : ""}</div></div>`).join("")}
+    </div>
+    <div class="card"><h3>System</h3><table>
+      <tr><td>Answer model</td><td><code>${esc(s.info.llm_model)}</code></td></tr>
+      <tr><td>OCR model</td><td><code>${esc(s.info.ocr_model)}</code></td></tr>
+      <tr><td>Embedding model</td><td><code>${esc(s.info.embedding_model)}</code></td></tr>
+      <tr><td>Reranker model</td><td><code>${esc(s.info.reranker_model)}</code></td></tr>
+      <tr><td>Anthropic API key</td><td>${s.info.anthropic_key_set ? `<span class="pill">set</span>` : `<span class="pill bad">missing</span>`}</td></tr>
+    </table><p class="muted">Models, the Anthropic key and the admin password are changed in .env on the server.</p></div>`;
+  document.querySelectorAll("[data-key]").forEach(el => el.onchange = async () => {
+    const spec = s.editable.find(x => x.key === el.dataset.key);
+    const value = spec.type === "bool" ? el.checked : spec.type === "int" ? parseInt(el.value, 10) : spec.type === "float" ? parseFloat(el.value) : el.value;
+    try { await api(`/settings/${el.dataset.key}`, { method: "PUT", json: { value } }); toast("Saved"); views.settings(); }
+    catch (err) { toast(err.message); views.settings(); }
+  });
+  $("#main").onclick = async e => {
+    const b = e.target.closest("button[data-reset]"); if (!b) return;
+    try { await api(`/settings/${b.dataset.reset}`, { method: "DELETE" }); toast("Reset"); views.settings(); } catch (err) { toast(err.message); }
+  };
+};
+function input(x) {
+  if (x.type === "bool") return `<label><input type="checkbox" data-key="${esc(x.key)}" ${x.value ? "checked" : ""}> ${x.value ? "On" : "Off"}</label>`;
+  if (x.type === "choice") return `<select data-key="${esc(x.key)}">${x.choices.map(c => `<option ${c === x.value ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`;
+  const step = x.type === "float" ? "0.01" : "1";
+  return `<input type="number" data-key="${esc(x.key)}" value="${esc(x.value)}" min="${x.min}" max="${x.max}" step="${step}" style="width:120px">`;
+}
+
+api("/session").then(showApp).catch(() => showLogin());
+</script>
+</body>
+</html>

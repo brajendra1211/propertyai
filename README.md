@@ -63,6 +63,20 @@ Open http://127.0.0.1:8000 and paste the `API_KEYS` value before the `:` from `.
    ```
    Open http://localhost:8000, paste your API key, ask a question. API docs: http://localhost:8000/docs
 
+## Deploy (pronestolegal.com)
+
+Code lives in GitHub (`brajendra1211/propertyai`); the server pulls it with a read-only deploy key.
+Law PDFs, `.env` and the venv stay only on the server (git-ignored).
+
+```
+git push                                   # from this PC
+# on the server, as root:
+sudo -u pronestolegal git -C /home/pronestolegal/propertyai pull --ff-only
+systemctl restart propertyai               # only if backend code changed
+```
+
+If `requirements.txt` changed, run `.venv/bin/pip install -r requirements.txt` in `backend/` (as `pronestolegal`) before restarting.
+
 ## Tests and evals
 
 ```

@@ -133,3 +133,17 @@ def test_numbered_schedule_at_the_end_is_not_mistaken_for_a_toc():
     schedule = "THE FOURTH SCHEDULE\n1. The Railways Act, 1989 (24 of 1989).\n2. The Electricity Act, 2003.\n3. The National Highways Act.\n"
     refs = [r for r, _ in _refs("THE SAMPLE ACT\n" + body + schedule) if r]
     assert refs[:11] == [f"Section {n}" for n in range(1, 12)]
+
+
+def test_model_agreement_caps_headings_with_and_without_numbers():
+    text = ("AGREEMENT FOR SALE/LEASE\nThis Agreement is made between the Promoter and the Allottee.\n"
+            "1.1 The Promoter agrees to sell the apartment.\n"
+            "MODE OF PAYMENT:\nSubject to the terms of the Agreement, the Allottee shall make all payments by cheque.\n"
+            "TIME IS ESSENCE:\nThe Promoter shall abide by the time schedule for completing the project.\n"
+            "9. EVENTS OF DEFAULTS AND CONSEQUENCES:\n9.1 The Promoter shall be in default if it fails to give possession.\n"
+            "22 RIGHT TO AMEND\nThis Agreement may only be amended through written consent of the Parties.\n"
+            "SCHEDULE 'C' - PAYMENT PLAN\n10% on booking, 20% on agreement.\n")
+    refs = _refs(text, "agreement")
+    assert refs == [(None, "Preamble"), (None, "MODE OF PAYMENT"), (None, "TIME IS ESSENCE"),
+                    ("Clause 9", "EVENTS OF DEFAULTS AND CONSEQUENCES"), ("Clause 22", "RIGHT TO AMEND"),
+                    (None, "SCHEDULE 'C' - PAYMENT PLAN")]

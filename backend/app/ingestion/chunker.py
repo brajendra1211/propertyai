@@ -51,6 +51,19 @@ CLAUSE_UPPER_RE = re.compile(
     r"^[ \t]*(?P<num>\d{1,2}(?:\.\d{1,2})?)[.)][ \t]+(?P<head>[A-Z][A-Z0-9 &,/()'\-]{2,80}?)[ \t]*[:.\-—]?[ \t]*$",
     re.MULTILINE,
 )
+# "MODE OF PAYMENT:" / "22 RIGHT TO AMEND" (model agreements: upper-case heading lines whose
+# number is often not printed). Without a number it must end with ":" so that page headers and
+# titles ("AGREEMENT FOR SALE", "CHAPTER II") are not taken for clauses.
+CLAUSE_CAPS_RE = re.compile(
+    r"^[ \t]*(?:(?P<num>\d{1,2})\.?[ \t]+(?P<nhead>[A-Z][A-Z0-9 &,/()'!\-]{4,100}?)[ \t]*:?"
+    r"|(?P<head>[A-Z][A-Z0-9 &,/()'!\-]{4,100}?)[ \t]*:)[ \t]*$",
+    re.MULTILINE,
+)
+# "SCHEDULE 'C' - PAYMENT PLAN"
+SCHEDULE_RE = re.compile(
+    r"^[ \t]*(?P<head>SCHEDULE[ \t]*[‘'`\"]?[A-Z0-9]{1,3}[’'`\"]?(?:[ \t]*[-–—:][^\n]{0,100})?)[ \t]*$",
+    re.MULTILINE,
+)
 # "Clause 5: Possession" / "ARTICLE 3 - Consideration"
 CLAUSE_WORD_RE = re.compile(
     r"^[ \t]*(?:Clause|CLAUSE|Article|ARTICLE)[ \t]+(?P<num>\d{1,2}(?:\.\d{1,2})*)[ \t]*[:.\-—]?[ \t]*(?P<head>[^\n]{0,120})$",
@@ -73,7 +86,7 @@ STATUTE_TYPES = {"act", "rules", "regulations", "circular", "notification"}
 class _Heading:
     start: int
     body_start: int
-    num: str
+    num: str | None  # None: heading printed without a number
     head: str
 
 
@@ -174,6 +187,12 @@ def _clause_headings(text: str) -> list[_Heading]:
         for rx in (CLAUSE_UPPER_RE, CLAUSE_WORD_RE)
         for m in rx.finditer(text)
     ]
+    for m in CLAUSE_CAPS_RE.finditer(text):
+        head = (m["nhead"] or m["head"]).strip(" :.-—!")
+        if len(re.findall(r"[A-Z]{2,}", head)) >= 2:  # at least two words, not "NOTE:"
+            found.append(_Heading(m.start(), m.end(), m["num"], head))
+    for m in SCHEDULE_RE.finditer(text):
+        found.append(_Heading(m.start(), m.end(), None, " ".join(m["head"].split())))
     found.sort(key=lambda h: h.start)
     deduped: list[_Heading] = []
     for h in found:
@@ -262,7 +281,7 @@ def chunk_pages(
             spans.append((0, headings[0].start, None, "Preamble"))
         for i, h in enumerate(headings):
             end = headings[i + 1].start if i + 1 < len(headings) else body_end
-            spans.append((h.start, end, f"{label} {h.num}", h.head))
+            spans.append((h.start, end, f"{label} {h.num}" if h.num else None, h.head))
         if body_end < len(text):
             spans.append((body_end, len(text), None, "Forms and annexures"))
     else:

@@ -25,11 +25,24 @@ class Chunk:
 
 # "18. Return of amount and compensation.—(1) If the promoter..."
 # "Section 54. Sale defined.—" / "धारा 18. ..." / TOC line "18. Return of amount and compensation."
+# "8.Tehsildars and Naib-Tehsildars—" (no space after the number) is common in older scans.
 SECTION_RE = re.compile(
     r"^[ \t]*(?:(?:Section|SECTION|Sec\.|Rule|RULE|धारा|नियम)[ \t]+)?"
-    r"(?P<num>\d{1,3}[A-Z]{0,2})[.।][ \t]+"
+    r"(?P<num>\d{1,3}[A-Z]{0,2})[.।][ \t]*"
     r"(?P<head>[A-Zऀ-ॿ][^\n]{2,200}?)"
     r"(?:[.।]?[ \t]*[—–]|[.।][ \t]*-{1,2}|[.।][ \t]*$)",
+    re.MULTILINE,
+)
+# Gazette of India layout: the heading is a margin note that text extraction drops, so a
+# section starts "3. (1) No promoter shall ..." or "6. The registration granted ...".
+GAZETTE_RE = re.compile(
+    r"^[ \t]*(?P<num>\d{1,3}[A-Z]{0,2})\.[ \t]+(?P<head>(?:\(1\)|[A-Z“\"])[^\n]{0,120})",
+    re.MULTILINE,
+)
+# UP gazette layout: margin heading, then "2-(1) In these rules ..." ("Definitions 2-(1) ...").
+MARGIN_DASH_RE = re.compile(
+    r"^[ \t]*(?P<margin>[A-Z][A-Za-z ,'()/&]{1,80}?[ \t]+)?(?P<num>\d{1,3}[A-Z]?)[ \t]*[-–][ \t]*"
+    r"(?P<head>(?:\(1\)|[A-Z“\"])[^\n]{0,120})",
     re.MULTILINE,
 )
 
@@ -62,30 +75,65 @@ def _int(num: str) -> int:
     return int(re.match(r"\d+", num).group())
 
 
-def _statute_headings(text: str) -> tuple[list[_Heading], bool]:
-    found = [_Heading(m.start(), m.end(), m["num"], m["head"].strip()) for m in SECTION_RE.finditer(text)]
-    if not found:
-        return [], False
+def _snippet(text: str, limit: int = 80) -> str:
+    """Stand-in heading for layouts without one: the opening words of the provision."""
+    text = re.sub(r"^\(1\)\s*", "", " ".join(text.split()))
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit(" ", 1)[0] + " …"
 
-    # Bare acts start with an "Arrangement of Sections" table of contents that
-    # lists every heading once. Detect the numbering restarting and drop the TOC.
-    had_toc = False
+
+def _longest_chain(found: list[_Heading], max_step: int = 5) -> list[_Heading]:
+    """Longest subsequence whose numbers advance plausibly (0..max_step per step, so "15A"
+    after "15" is kept). Stray numbered lines in forms, schedules and lists drop out."""
+    if not found:
+        return []
+    nums = [_int(h.num) for h in found]
+    best = [1] * len(found)
+    prev = [-1] * len(found)
+    for i in range(len(found)):
+        for j in range(max(0, i - 400), i):
+            if 0 <= nums[i] - nums[j] <= max_step and best[j] + 1 > best[i]:
+                best[i], prev[i] = best[j] + 1, j
+    i = max(range(len(found)), key=lambda k: (best[k], -k))
+    chain = []
+    while i != -1:
+        chain.append(found[i])
+        i = prev[i]
+    return chain[::-1]
+
+
+def _drop_toc(found: list[_Heading]) -> tuple[list[_Heading], bool]:
+    """Bare acts start with an "Arrangement of Sections" table of contents that lists every
+    heading once. Detect the numbering restarting and drop the TOC."""
+    if not found:
+        return found, False
     first = _int(found[0].num)
     for i in range(1, len(found)):
         if _int(found[i].num) == first and _int(found[i - 1].num) > first:
-            found = found[i:]
-            had_toc = True
-            break
+            return found[i:], True
+    return found, False
 
-    # Keep only headings whose numbers advance plausibly (filters stray numbered lines).
-    accepted: list[_Heading] = []
-    last = None
-    for h in found:
-        n = _int(h.num)
-        if last is None or last <= n <= last + 5:
-            accepted.append(h)
-            last = n
-    return accepted, had_toc
+
+def _statute_headings(text: str) -> tuple[list[_Heading], bool]:
+    headed = [_Heading(m.start(), m.end(), m["num"], m["head"].strip()) for m in SECTION_RE.finditer(text)]
+    headed, had_toc = _drop_toc(headed)
+    candidates = [(_longest_chain(headed), had_toc)]
+
+    for rx in (GAZETTE_RE, MARGIN_DASH_RE):
+        found = []
+        for m in rx.finditer(text):
+            margin = (m.groupdict().get("margin") or "").strip()
+            head = margin if re.search(r"[A-Za-z]{4}", margin) else _snippet(m["head"])
+            found.append(_Heading(m.start(), m.start("head"), m["num"], head))
+        candidates.append((_longest_chain(found), False))
+
+    # Prefer real headings unless another layout explains clearly more of the document.
+    best, toc = candidates[0]
+    for chain, t in candidates[1:]:
+        if len(chain) > max(len(best) * 1.5, len(best) + 2):
+            best, toc = chain, t
+    return best, toc
 
 
 def _clause_headings(text: str) -> list[_Heading]:

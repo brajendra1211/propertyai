@@ -72,3 +72,47 @@ def test_unstructured_fallback():
     chunks = chunk_pages([(1, text)], "other", max_chars=1000, overlap=100)
     assert len(chunks) >= 8
     assert all(c.section_ref is None for c in chunks)
+
+
+def _refs(text, doc_type="act"):
+    from app.ingestion.chunker import chunk_pages
+    return [(c.section_ref, c.heading) for c in chunk_pages([(1, text)], doc_type)]
+
+
+def test_gazette_layout_without_headings():
+    text = ("THE REAL ESTATE (REGULATION AND DEVELOPMENT) ACT, 2016\n"
+            "1. (1) This Act may be called the Real Estate (Regulation and Development) Act, 2016.\n"
+            "(2) It extends to the whole of India.\n"
+            "2. In this Act, unless the context otherwise requires,—\n(a) \"allottee\" means a person;\n"
+            "CHAPTER II\nREGISTRATION\n"
+            "3. (1) No promoter shall advertise, market, book, sell or offer for sale any plot.\n"
+            "(2) Notwithstanding anything contained in sub-section (1), no registration shall be required—\n"
+            "4. (1) Every promoter shall make an application to the Authority.\n"
+            "5. (1) On receipt of the application under sub-section (1) of section 4, the Authority shall\n"
+            "6. The registration granted under section 5 may be extended by the Authority.\n")
+    refs = _refs(text)
+    assert [r for r, _ in refs if r] == [f"Section {n}" for n in range(1, 7)]
+    assert dict(refs)["Section 3"].startswith("No promoter shall advertise")
+
+
+def test_up_gazette_margin_heading_with_dash():
+    text = ("Short title,\ncommencement\nand extent\n1-(1) These rules may be called the Uttar Pradesh Rules, 2016.\n"
+            " (2) They shall come into force at once.\n"
+            "Definitions 2-(1) In these rules, unless the context otherwise requires, -\n (a) \"Act\" means the Act;\n"
+            "Information to be furnished 3-(1) The promoter shall furnish the following information.\n"
+            "Interest payable 4-(1) The rate of interest payable shall be the SBI MCLR plus two percent.\n"
+            "Form of complaint 5-(1) Any aggrieved person may file a complaint in Form M.\n"
+            "6-(1) The Authority shall decide within sixty days.\n")
+    refs = dict(_refs(text, "rules"))
+    assert list(refs)[-6:] == [f"Rule {n}" for n in range(1, 7)]
+    assert refs["Rule 2"] == "Definitions" and refs["Rule 4"] == "Interest payable"
+
+
+def test_headings_without_space_after_number():
+    text = ("CONTENTS\n1.Title, extent and commencement.283\n2.Definitions.284\n"
+            "1.Title, extent and commencement—This Act may be called the Delhi Land Revenue Act, 1954.\n"
+            "2.Definitions—In this Act the following words have the meanings given.\n"
+            "3.Tehsildars and Naib-Tehsildars—The Chief Commissioner may appoint Tehsildars.\n"
+            "4.Patwaris to be public servants—All Patwaris shall be deemed public servants.\n")
+    refs = [r for r, _ in _refs(text) if r]
+    assert refs == ["Section 1", "Section 2", "Section 3", "Section 4"]

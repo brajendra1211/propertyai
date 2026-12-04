@@ -4,6 +4,7 @@ Every call goes through `create_message`, which turns on server-side refusal
 fallbacks (`fallbacks="default"`): if the primary model declines a request,
 the API re-runs it on a suitable fallback model inside the same call.
 """
+from datetime import datetime, timezone
 from functools import lru_cache
 
 import anthropic
@@ -20,18 +21,49 @@ def get_client() -> anthropic.Anthropic:
 
 
 class ClaudeUnavailable(RuntimeError):
-    """Claude could not be reached: no/invalid API key, or network failure."""
+    """Claude could not be reached: no/invalid API key, no credits, overload or network failure."""
+
+
+# Shown on the admin overview: the last time Claude was unavailable and why (cleared on success).
+last_problem: dict | None = None
 
 
 def create_message(*, model: str | None = None, effort: str | None = None, max_tokens: int | None = None,
                    stream: bool = False, **kwargs):
     """stream=True for long outputs (avoids HTTP timeouts); returns the final message either way."""
+    global last_problem
     try:
-        return _create(model=model, effort=effort, max_tokens=max_tokens, stream=stream, **kwargs)
+        result = _create(model=model, effort=effort, max_tokens=max_tokens, stream=stream, **kwargs)
+        last_problem = None
+        return result
+    except ClaudeUnavailable:
+        raise
+    except Exception as e:
+        try:
+            _raise_unavailable(e)
+        except ClaudeUnavailable as u:
+            last_problem = {"message": str(u), "at": datetime.now(timezone.utc).isoformat()}
+            raise
+        raise
+
+
+def _raise_unavailable(e: Exception) -> None:
+    """Re-raise known 'Claude cannot be used' errors as ClaudeUnavailable; return otherwise."""
+    try:
+        raise e
     except anthropic.AuthenticationError as e:
         raise ClaudeUnavailable("ANTHROPIC_API_KEY is invalid. Check the key in .env.") from e
     except anthropic.APIConnectionError as e:
         raise ClaudeUnavailable("Could not reach the Claude API. Check the internet connection.") from e
+    except anthropic.BadRequestError as e:
+        if "credit balance" in str(e).lower():
+            raise ClaudeUnavailable("The AI service is paused: Anthropic API credits are used up. "
+                                    "The administrator must add credits (console.anthropic.com > Billing).") from e
+        raise
+    except anthropic.PermissionDeniedError as e:
+        raise ClaudeUnavailable("The Anthropic API key is not allowed to use this model. Check the key.") from e
+    except (anthropic.RateLimitError, anthropic.InternalServerError) as e:
+        raise ClaudeUnavailable("The AI service is busy right now. Please try again in a minute.") from e
     except TypeError as e:
         if "authentication method" not in str(e):
             raise

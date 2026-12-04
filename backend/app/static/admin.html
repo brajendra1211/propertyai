@@ -136,6 +136,8 @@ views.overview = async () => {
   const max = Math.max(1, ...o.questions_per_day.map(d => d.questions));
   $("#main").innerHTML = `
     <h2>Overview</h2><p class="sub">Last 7 days unless noted.</p>
+    ${o.claude_problem ? `<div class="card" style="border-color:#c0392b;background:#fdecea;color:#7b1d14">
+      <b>Claude is not answering.</b> ${esc(o.claude_problem.message)} <span class="muted">(${fmtDate(o.claude_problem.at)})</span></div>` : ""}
     ${o.otp_test_mode ? `<div class="card" style="border-color:#c0392b;background:#fdecea;color:#7b1d14">
       <b>OTP test mode is on.</b> No SMS is sent and the OTP is always the fixed code, so anyone can sign in to any mobile number.
       Connect an SMS provider (OTP_PROVIDER in .env) before giving the site to clients.</div>` : ""}

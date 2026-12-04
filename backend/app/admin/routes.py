@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.admin import auth, runtime_settings
 from app.core import accounts
+from app.llm import claude_client
 from app.core.config import ROOT_DIR, get_settings
 from app.core.security import hash_key, new_key
 from app.db import get_pool
@@ -92,6 +93,7 @@ def overview():
         "users_active": users_active, "users_signed_in_7d": users_7d,
         "signups_7d": signups_7d, "otp_test_mode": accounts.otp_test_mode(),
         "signup_enabled": get_settings().signup_enabled,
+        "claude_problem": claude_client.last_problem,
         "questions_today": q_today, "questions_7d": q_7d, "no_source_answers_7d": no_source_7d,
         "reviews_7d": reviews_7d, "tokens_in_7d": tok_in_7d + r_in, "tokens_out_7d": tok_out_7d + r_out,
         "questions_per_day": per_day, "jobs_running": sum(j["status"] == "running" for j in _jobs.values()),

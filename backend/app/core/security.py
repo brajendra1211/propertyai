@@ -49,14 +49,17 @@ def _same_origin(request: Request) -> bool:
     return urlsplit(origin).netloc == host
 
 
-def session_user(request: Request, allow_password_change: bool = False) -> accounts.User:
+def require_same_origin(request: Request) -> None:
+    if not _same_origin(request):
+        raise HTTPException(403, "Cross-site request blocked")
+
+
+def session_user(request: Request) -> accounts.User:
     user = accounts.user_for_session(request.cookies.get(accounts.SESSION_COOKIE))
     if user is None:
         raise HTTPException(401, "Please sign in")
-    if request.method not in ("GET", "HEAD") and not _same_origin(request):
-        raise HTTPException(403, "Cross-site request blocked")
-    if user.must_change_password and not allow_password_change:
-        raise HTTPException(403, "Please set a new password first")
+    if request.method not in ("GET", "HEAD"):
+        require_same_origin(request)
     return user
 
 

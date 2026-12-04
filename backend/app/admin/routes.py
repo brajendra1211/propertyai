@@ -73,7 +73,10 @@ def overview():
                       count(*), coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0),
                       count(*) FILTER (WHERE coalesce(cardinality(chunk_ids), 0) = 0)
                FROM query_log WHERE created_at >= now() - interval '7 days'""")
-        users_active, users_7d = q("SELECT count(*) FILTER (WHERE disabled_at IS NULL), count(*) FILTER (WHERE last_login_at >= now() - interval '7 days') FROM users")
+        users_active, users_7d, signups_7d = q(
+            """SELECT count(*) FILTER (WHERE disabled_at IS NULL),
+                      count(*) FILTER (WHERE last_login_at >= now() - interval '7 days'),
+                      count(*) FILTER (WHERE signed_up_self AND created_at >= now() - interval '7 days') FROM users""")
         reviews_7d, r_in, r_out = q("SELECT count(*), coalesce(sum(input_tokens),0), coalesce(sum(output_tokens),0) FROM reviews WHERE created_at >= now() - interval '7 days'")
         by_state = _rows(conn.execute(
             """SELECT coalesce(state, 'Central'), count(*) FROM documents WHERE tenant_id IS NULL
@@ -87,6 +90,8 @@ def overview():
         "user_documents": user_docs, "tenants_with_documents": tenants_with_docs,
         "keys_active": keys_active + len(get_settings().api_key_map()), "keys_revoked": keys_revoked,
         "users_active": users_active, "users_signed_in_7d": users_7d,
+        "signups_7d": signups_7d, "otp_test_mode": accounts.otp_test_mode(),
+        "signup_enabled": get_settings().signup_enabled,
         "questions_today": q_today, "questions_7d": q_7d, "no_source_answers_7d": no_source_7d,
         "reviews_7d": reviews_7d, "tokens_in_7d": tok_in_7d + r_in, "tokens_out_7d": tok_out_7d + r_out,
         "questions_per_day": per_day, "jobs_running": sum(j["status"] == "running" for j in _jobs.values()),
@@ -182,7 +187,7 @@ def delete_key(key_id: int):
 # ---------------------------------------------------------------- website users
 class UserCreate(BaseModel):
     name: str = Field(min_length=2, max_length=100)
-    email: str = Field(min_length=3, max_length=254)
+    phone: str = Field(min_length=10, max_length=20)
     tenant_id: str | None = Field(default=None, max_length=40)  # blank = a private tenant of their own
     daily_limit: int | None = Field(default=None, ge=1, le=100000)
 
@@ -197,34 +202,35 @@ class UserUpdate(BaseModel):
 def list_users():
     with get_pool().connection() as conn:
         return _rows(conn.execute(
-            """SELECT u.id, u.name, u.email, u.tenant_id, u.daily_limit, u.must_change_password, u.created_at,
+            """SELECT u.id, u.name, u.phone, u.email, u.tenant_id, u.daily_limit, u.signed_up_self, u.created_at,
                       u.last_login_at, u.disabled_at,
                       (SELECT count(*) FROM query_log q WHERE q.tenant_id = u.tenant_id AND q.created_at >= date_trunc('day', now())),
                       (SELECT count(*) FROM query_log q WHERE q.tenant_id = u.tenant_id),
                       (SELECT count(*) FROM documents d WHERE d.tenant_id = u.tenant_id)
                FROM users u ORDER BY u.disabled_at IS NOT NULL, u.created_at DESC"""),
-            ["id", "name", "email", "tenant_id", "daily_limit", "must_change_password", "created_at",
+            ["id", "name", "phone", "email", "tenant_id", "daily_limit", "signed_up_self", "created_at",
              "last_login_at", "disabled_at", "questions_today", "questions_total", "documents"])
 
 
 @router.post("/users")
 def create_user(req: UserCreate):
-    email = req.email.strip().lower()
-    if not accounts.EMAIL_RE.match(email):
-        raise HTTPException(422, "Enter a valid email address")
-    tenant = (req.tenant_id or "").strip() or "u_" + uuid.uuid4().hex[:10]
+    """Pre-register a number (e.g. a firm with a shared tenant). The user signs in with OTP."""
+    try:
+        phone = accounts.normalize_phone(req.phone)
+        name = accounts.clean_name(req.name)
+    except accounts.LoginError as e:
+        raise HTTPException(422, str(e))
+    tenant = (req.tenant_id or "").strip() or "u_" + uuid.uuid4().hex[:16]
     if not TENANT_RE.match(tenant):
         raise HTTPException(422, "Tenant id: 2-40 letters, digits, - or _ (e.g. sharma_associates)")
-    password = accounts.temp_password()
     with get_pool().connection() as conn:
-        if conn.execute("SELECT 1 FROM users WHERE email = %s", (email,)).fetchone():
-            raise HTTPException(409, "A user with this email already exists")
+        if conn.execute("SELECT 1 FROM users WHERE phone = %s", (phone,)).fetchone():
+            raise HTTPException(409, "A user with this mobile number already exists")
         uid = conn.execute(
-            """INSERT INTO users (email, name, password_hash, tenant_id, daily_limit)
-               VALUES (%s, %s, %s, %s, %s) RETURNING id""",
-            (email, req.name.strip(), accounts.hash_password(password), tenant, req.daily_limit)).fetchone()[0]
-    return {"id": uid, "email": email, "tenant_id": tenant, "temporary_password": password,
-            "note": "Give this password to the user. They must change it at first sign-in. It is not shown again."}
+            """INSERT INTO users (phone, name, tenant_id, daily_limit, must_change_password)
+               VALUES (%s, %s, %s, %s, FALSE) RETURNING id""",
+            (phone, name, tenant, req.daily_limit)).fetchone()[0]
+    return {"id": uid, "phone": phone, "tenant_id": tenant}
 
 
 @router.patch("/users/{user_id}")
@@ -244,15 +250,10 @@ def update_user(user_id: int, req: UserUpdate):
     return {"ok": True}
 
 
-@router.post("/users/{user_id}/reset-password")
-def reset_user_password(user_id: int):
-    password = accounts.temp_password()
-    with get_pool().connection() as conn:
-        if not conn.execute("UPDATE users SET password_hash = %s, must_change_password = TRUE WHERE id = %s RETURNING id",
-                            (accounts.hash_password(password), user_id)).fetchone():
-            raise HTTPException(404, "User not found")
+@router.post("/users/{user_id}/sign-out")
+def sign_out_user(user_id: int):
     accounts.end_all_sessions(user_id)
-    return {"temporary_password": password}
+    return {"ok": True}
 
 
 @router.post("/users/{user_id}/disable")

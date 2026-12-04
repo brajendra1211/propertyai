@@ -113,3 +113,28 @@ CREATE TABLE IF NOT EXISTS user_sessions (
     expires_at    TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS user_sessions_user_idx ON user_sessions (user_id);
+
+-- Sign-in by mobile number + OTP (replaces email/password for the website).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE users ALTER COLUMN email DROP NOT NULL;
+ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+ALTER TABLE users ALTER COLUMN must_change_password SET DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS signed_up_self BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS users_phone_uniq ON users (phone);
+
+-- One row per OTP sent. Only an HMAC of the code is stored.
+CREATE TABLE IF NOT EXISTS otp_requests (
+    id                 BIGSERIAL PRIMARY KEY,
+    phone              TEXT NOT NULL,             -- +91XXXXXXXXXX
+    code_hash          TEXT NOT NULL,
+    salt               TEXT NOT NULL,
+    ip                 TEXT,
+    attempts           INT NOT NULL DEFAULT 0,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at         TIMESTAMPTZ NOT NULL,
+    verified_at        TIMESTAMPTZ,
+    registration_hash  TEXT,                      -- set when a new number verified and must give a name
+    consumed_at        TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS otp_requests_phone_idx ON otp_requests (phone, created_at DESC);
+CREATE INDEX IF NOT EXISTS otp_requests_ip_idx ON otp_requests (ip, created_at DESC);

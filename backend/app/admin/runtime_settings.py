@@ -25,6 +25,11 @@ EDITABLE: dict[str, dict] = {
                               "help": "Turn Hinglish / everyday questions into legal search queries (small Claude call)."},
     "reranker_enabled": {"type": "bool", "label": "Cross-encoder reranker",
                          "help": "Re-reads each candidate against the question. First use downloads a 2 GB model."},
+    "signup_enabled": {"type": "bool", "label": "New registrations",
+                       "help": "Let new mobile numbers create an account themselves after OTP."},
+    "signup_daily_limit": {"type": "int", "min": 1, "max": 1000,
+                           "label": "Daily limit for new accounts",
+                           "help": "Questions + reviews per day given to self-registered users (change per user on the Users page)."},
 }
 
 

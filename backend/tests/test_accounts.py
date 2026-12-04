@@ -1,26 +1,39 @@
-from app.core.accounts import Throttle, hash_password, password_problem, temp_password, verify_password
+import pytest
+
+from app.core.accounts import LoginError, Throttle, clean_name, code_hash, mask_phone, normalize_phone
 
 
-def test_password_hash_roundtrip_and_salt():
-    h1, h2 = hash_password("correct horse battery"), hash_password("correct horse battery")
-    assert h1 != h2 and h1.startswith("scrypt$")          # random salt
-    assert verify_password("correct horse battery", h1)
-    assert not verify_password("correct horse batterY", h1)
-    assert not verify_password("x", "not-a-hash")          # malformed stored value never verifies
+@pytest.mark.parametrize("raw", ["9876543210", "+91 98765 43210", "+919876543210", "919876543210",
+                                 "09876543210", "98765-43210", "0091 9876543210"])
+def test_phone_formats_normalise(raw):
+    assert normalize_phone(raw) == "+919876543210"
 
 
-def test_password_rules_and_temp_passwords():
-    assert password_problem("short") and password_problem("aaaaaaaaaaaa")
-    assert password_problem("Ghar-ka-kagaz-2026") is None
-    t = temp_password()
-    assert len(t) == 19 and password_problem(t) is None and t != temp_password()
+@pytest.mark.parametrize("raw", ["", "12345", "5876543210", "98765432101", "+1 2025550123", "98765abcde"])
+def test_bad_phones_rejected(raw):
+    with pytest.raises(LoginError):
+        normalize_phone(raw)
 
 
-def test_throttle_blocks_after_limit_and_clears():
-    th = Throttle(limit=3, window=60)
+def test_mask_and_name():
+    assert mask_phone("+919876543210").endswith("3210") and "98765" not in mask_phone("+919876543210")
+    assert clean_name("  Rahul​   Sharma\n") == "Rahul Sharma"  # invisible characters dropped
+    assert clean_name("  Rahul   Sharma ") == "Rahul Sharma"
+    with pytest.raises(LoginError):
+        clean_name("x")
+
+
+def test_code_hash_is_salted_and_keyed():
+    assert code_hash("123456", "a") != code_hash("123456", "b")
+    assert code_hash("123456", "a") == code_hash("123456", "a")
+    assert "123456" not in code_hash("123456", "a")
+
+
+def test_throttle_blocks_after_limit():
+    t = Throttle(limit=3, window=60)
     for _ in range(3):
-        assert not th.blocked("ip")
-        th.fail("ip")
-    assert th.blocked("ip") and not th.blocked("other")
-    th.clear("ip")
-    assert not th.blocked("ip")
+        assert not t.blocked("ip")
+        t.fail("ip")
+    assert t.blocked("ip") and not t.blocked("other")
+    t.clear("ip")
+    assert not t.blocked("ip")

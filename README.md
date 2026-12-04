@@ -81,12 +81,31 @@ If `requirements.txt` changed, run `.venv/bin/pip install -r requirements.txt` i
 
 Sign in with `ADMIN_PASSWORD` from `.env` (empty = panel disabled). From the panel:
 
+- **Users:** everyone who signed in, with their questions today/total, a per-user daily limit,
+  sign out everywhere, disable, delete. You can also add a mobile number in advance with a shared
+  tenant (several people of one firm sharing documents and the limit).
 - **API keys:** create a key per firm/user (tenant), set a daily limit on questions + reviews, revoke,
   restore or delete. Only a hash is stored; the key is shown once. Keys in `API_KEYS` keep working.
 - **Law library:** upload an act/rules PDF with its state and citation name; it loads in the background.
   "Sections" shows how it was split, to check before relying on it. Delete removes it from answers.
 - **User documents**, **Questions log** (filter "not in library" to see which acts are missing) and
   **Settings** (answer effort, sources per answer, relevance floor, query rewriting, reranker).
+
+## Website sign-in (mobile number + OTP)
+
+Users enter their mobile number, get an OTP, and are signed in; a new number gives its name once and
+gets an account with its own private tenant and `SIGNUP_DAILY_LIMIT` questions/reviews per day.
+Registration can be switched off and the limit changed under Settings in the admin panel.
+
+`OTP_PROVIDER=fixed` (the default) sends **no SMS** and accepts `OTP_FIXED_CODE` (123456) for every
+number: for testing only, anyone can sign in as anyone. The admin overview shows a red warning
+while it is on. Before launch add an SMS gateway in `_send_sms` (`backend/app/core/accounts.py`)
+and set `OTP_PROVIDER` to it.
+
+Limits: one OTP per number per 30 s, 5 per number and 20 per IP per hour; OTP valid 5 min with
+5 tries; 30 wrong OTPs per IP per 15 min; 5 new accounts per IP per day. Only an HMAC of each OTP
+is stored (key `OTP_SECRET`, else derived from `ADMIN_PASSWORD`). Sessions are HttpOnly, Secure,
+SameSite=Strict cookies valid 7 days (max 10 devices per user), stored hashed.
 
 ## Tests and evals
 

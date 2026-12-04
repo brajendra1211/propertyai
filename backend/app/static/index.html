@@ -61,32 +61,35 @@
     <option>Uttarakhand</option><option>Gujarat</option><option>Haryana</option><option>Tamil Nadu</option><option>Telangana</option>
     <option>Rajasthan</option><option>West Bengal</option><option>Madhya Pradesh</option>
   </select>
-  <button id="pwBtn" class="secondary hidden">Change password</button>
   <button id="logoutBtn" class="secondary hidden">Sign out</button>
 </header>
 
 <section id="loginView" class="auth hidden">
-  <h2>Sign in</h2>
-  <p class="muted">Use the email and password given by your administrator.</p>
-  <form id="loginForm">
-    <label for="email">Email</label><input id="email" type="email" autocomplete="username" required>
-    <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
-    <button>Sign in</button>
+  <h2>Sign in / Register</h2>
+  <p class="muted">Apna mobile number daaliye. Hum ek OTP bhejenge.</p>
+  <p id="testNote" class="warn hidden">Test mode: SMS nahi jaata, OTP hamesha <b>123456</b> hai.</p>
+
+  <form id="phoneForm">
+    <label for="phone">Mobile number</label>
+    <input id="phone" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="14" placeholder="98XXXXXXXX" required>
+    <button id="otpBtn">Send OTP</button>
+  </form>
+
+  <form id="otpForm" class="hidden">
+    <p class="muted">OTP sent to <b id="otpTo"></b> · <a href="#" id="changeNo">change number</a></p>
+    <label for="otp">6-digit OTP</label>
+    <input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+    <button>Verify</button>
+    <p class="muted"><a href="#" id="resend" class="hidden">Resend OTP</a><span id="resendWait"></span></p>
+  </form>
+
+  <form id="nameForm" class="hidden">
+    <p class="muted">Number verified. Account banane ke liye apna naam daaliye.</p>
+    <label for="fullName">Your name</label>
+    <input id="fullName" autocomplete="name" maxlength="80" required>
+    <button>Create account</button>
   </form>
   <p id="loginErr" class="err"></p>
-</section>
-
-<section id="pwView" class="auth hidden">
-  <h2>Set a new password</h2>
-  <p class="muted" id="pwWhy">Choose a password only you know (at least 10 characters).</p>
-  <form id="pwForm">
-    <label for="curPw">Current / temporary password</label><input id="curPw" type="password" autocomplete="current-password" required>
-    <label for="newPw">New password</label><input id="newPw" type="password" autocomplete="new-password" minlength="10" required>
-    <label for="newPw2">New password again</label><input id="newPw2" type="password" autocomplete="new-password" minlength="10" required>
-    <button>Save password</button>
-  </form>
-  <p id="pwErr" class="err"></p>
-  <p><a href="#" id="pwCancel" class="muted hidden">Cancel</a></p>
 </section>
 
 <main id="appView" class="hidden">
@@ -131,51 +134,74 @@ const fmt = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").repla
 async function call(path, opts = {}) {
   const res = await fetch(path, { credentials: "same-origin", ...opts });
   const body = await res.json().catch(() => ({}));
-  if (res.status === 401 && !path.startsWith("/api/auth/login")) { show("login"); throw new Error("Please sign in again."); }
-  if (res.status === 403 && body.detail === "Please set a new password first") { show("password", true); throw new Error(body.detail); }
+  if (res.status === 401 && !path.startsWith("/api/auth/")) { show("login"); throw new Error("Please sign in again."); }
   if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : (body.detail ? JSON.stringify(body.detail) : res.statusText));
   return body;
 }
 
-// ---------- Sign in ----------
-let me = null;
-function show(view, forced = false) {
+// ---------- Sign in (mobile + OTP) ----------
+let me = null, phone = "", regToken = "", resendTimer = null;
+const post = (path, data) => call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+function loginStep(step) {
+  for (const [id, name] of [["phoneForm", "phone"], ["otpForm", "otp"], ["nameForm", "name"]]) $(id).classList.toggle("hidden", step !== name);
+  $("loginErr").textContent = "";
+  ({ phone: $("phone"), otp: $("otp"), name: $("fullName") })[step].focus();
+}
+function show(view) {
   $("loginView").classList.toggle("hidden", view !== "login");
-  $("pwView").classList.toggle("hidden", view !== "password");
   $("appView").classList.toggle("hidden", view !== "app");
-  for (const id of ["who", "pwBtn", "logoutBtn", "state"]) $(id).classList.toggle("hidden", view === "login" || (forced && id !== "logoutBtn"));
-  $("pwCancel").classList.toggle("hidden", forced);
-  $("pwWhy").textContent = forced ? "Your administrator gave you a temporary password. Choose your own to continue (at least 10 characters)."
-                                  : "Choose a password only you know (at least 10 characters).";
-  if (view === "login") $("email").focus();
+  for (const id of ["who", "logoutBtn", "state"]) $(id).classList.toggle("hidden", view !== "app");
+  if (view === "login") { loginStep("phone"); call("/api/auth/config").then(c => $("testNote").classList.toggle("hidden", !c.test_mode)).catch(() => {}); }
 }
 function enterApp(user) {
   me = user;
   const limit = user.daily_limit != null ? ` · ${user.used_today}/${user.daily_limit} today` : "";
   $("who").textContent = `${user.name}${limit}`;
-  if (user.must_change_password) { show("password", true); return; }
   show("app"); loadDocs();
 }
-$("loginForm").addEventListener("submit", async (e) => {
+function startResendTimer(sec) {
+  clearInterval(resendTimer); $("resend").classList.add("hidden");
+  const tick = () => {
+    if (sec <= 0) { clearInterval(resendTimer); $("resendWait").textContent = ""; $("resend").classList.remove("hidden"); return; }
+    $("resendWait").textContent = `Resend in ${sec--}s`;
+  };
+  tick(); resendTimer = setInterval(tick, 1000);
+}
+async function sendOtp() {
+  const r = await post("/api/auth/otp/request", { phone });
+  $("otpTo").textContent = r.phone; $("otp").value = "";
+  loginStep("otp"); startResendTimer(r.resend_in);
+}
+$("phoneForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("loginErr").textContent = "";
+  phone = $("phone").value.trim(); $("otpBtn").disabled = true;
+  try { await sendOtp(); } catch (err) { $("loginErr").textContent = err.message; }
+  finally { $("otpBtn").disabled = false; }
+});
+$("resend").addEventListener("click", async (e) => {
+  e.preventDefault();
+  try { await sendOtp(); } catch (err) { $("loginErr").textContent = err.message; }
+});
+$("changeNo").addEventListener("click", (e) => { e.preventDefault(); clearInterval(resendTimer); loginStep("phone"); });
+$("otpForm").addEventListener("submit", async (e) => {
   e.preventDefault(); $("loginErr").textContent = "";
   try {
-    const u = await call("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: $("email").value, password: $("password").value }) });
-    $("password").value = ""; enterApp(u);
+    const r = await post("/api/auth/otp/verify", { phone, code: $("otp").value.trim() });
+    $("otp").value = ""; clearInterval(resendTimer);
+    if (r.status === "register") { regToken = r.registration_token; loginStep("name"); }
+    else enterApp(r.user);
   } catch (err) { $("loginErr").textContent = err.message; }
 });
-$("pwForm").addEventListener("submit", async (e) => {
-  e.preventDefault(); $("pwErr").textContent = "";
-  if ($("newPw").value !== $("newPw2").value) { $("pwErr").textContent = "The two new passwords do not match."; return; }
+$("nameForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("loginErr").textContent = "";
   try {
-    await call("/api/auth/change-password", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ current_password: $("curPw").value, new_password: $("newPw").value }) });
-    for (const id of ["curPw", "newPw", "newPw2"]) $(id).value = "";
-    enterApp(await call("/api/auth/me"));
-  } catch (err) { $("pwErr").textContent = err.message; }
+    const r = await post("/api/auth/register", { registration_token: regToken, name: $("fullName").value });
+    regToken = ""; enterApp(r.user);
+  } catch (err) {
+    $("loginErr").textContent = err.message;
+    if (/expired|Start again/.test(err.message)) loginStep("phone");
+  }
 });
-$("pwBtn").addEventListener("click", () => show("password"));
-$("pwCancel").addEventListener("click", (e) => { e.preventDefault(); show("app"); });
 $("logoutBtn").addEventListener("click", async () => {
   await call("/api/auth/logout", { method: "POST" }).catch(() => {});
   me = null; $("thread").innerHTML = ""; $("report").innerHTML = ""; show("login");

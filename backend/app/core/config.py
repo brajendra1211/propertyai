@@ -47,6 +47,15 @@ class Settings(BaseSettings):
     admin_password: str = ""
     admin_session_hours: int = 12
 
+    # --- Website sign-in (mobile number + OTP) ---
+    # fixed: no SMS is sent and the code is always OTP_FIXED_CODE (testing only: anyone can sign in
+    # to any number). Add a real SMS provider before giving the site to clients.
+    otp_provider: str = "fixed"
+    otp_fixed_code: str = "123456"
+    otp_secret: str = ""            # HMAC key for stored codes; derived from ADMIN_PASSWORD if empty
+    signup_enabled: bool = True     # new numbers can register themselves
+    signup_daily_limit: int = 10    # questions + reviews per day for self-registered users
+
     upload_dir: Path = ROOT_DIR / "data" / "uploads"
 
     def api_key_map(self) -> dict[str, str]:

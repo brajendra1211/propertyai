@@ -136,6 +136,9 @@ views.overview = async () => {
   const max = Math.max(1, ...o.questions_per_day.map(d => d.questions));
   $("#main").innerHTML = `
     <h2>Overview</h2><p class="sub">Last 7 days unless noted.</p>
+    ${o.otp_test_mode ? `<div class="card" style="border-color:#c0392b;background:#fdecea;color:#7b1d14">
+      <b>OTP test mode is on.</b> No SMS is sent and the OTP is always the fixed code, so anyone can sign in to any mobile number.
+      Connect an SMS provider (OTP_PROVIDER in .env) before giving the site to clients.</div>` : ""}
     <div class="stats">
       ${stat(o.questions_today, "Questions today")}
       ${stat(o.questions_7d, "Questions (7 days)")}
@@ -144,6 +147,7 @@ views.overview = async () => {
       ${stat(fmtNum(o.tokens_in_7d) + " / " + fmtNum(o.tokens_out_7d), "Claude tokens in / out")}
       ${stat(o.users_active, "Active users")}
       ${stat(o.users_signed_in_7d, "Users signed in (7 days)")}
+      ${stat(o.signups_7d, o.signup_enabled ? "New registrations (7 days)" : "New registrations (closed)")}
       ${stat(o.keys_active, "Active API keys")}
       ${stat(o.law_documents, "Law library documents")}
       ${stat(o.user_documents, "User documents")}
@@ -166,54 +170,45 @@ views.users = async () => {
   const users = await api("/users");
   $("#main").innerHTML = `
     <h2>Users</h2>
-    <p class="sub">People who sign in on the website. You create the account and give them the temporary password; they must change it at first sign-in.
-      Leave tenant blank to give a user private documents; give several users the same tenant (e.g. <code>sharma_associates</code>) to share documents and the daily limit.</p>
+    <p class="sub">People sign in on the website with their mobile number and an OTP. New numbers register themselves
+      (turn this off under Settings → New registrations). You can also add a number here in advance, e.g. to put several people
+      of one firm in the same tenant (e.g. <code>sharma_associates</code>) so they share documents and the daily limit.</p>
     <div class="card"><h3>Add a user</h3>
       <form id="newUser" class="row">
-        <label>Name<input name="name" required maxlength="100" placeholder="Rahul Sharma"></label>
-        <label>Email<input name="email" type="email" required placeholder="rahul@example.com"></label>
+        <label>Name<input name="name" required maxlength="80" placeholder="Rahul Sharma"></label>
+        <label>Mobile number<input name="phone" type="tel" required inputmode="numeric" maxlength="14" placeholder="98XXXXXXXX"></label>
         <label>Tenant (optional)<input name="tenant_id" pattern="[A-Za-z0-9_\-]{2,40}" placeholder="own private space"></label>
         <label>Daily limit (blank = unlimited)<input name="daily_limit" type="number" min="1" placeholder="e.g. 30"></label>
-        <button>Create user</button>
+        <button>Add user</button>
       </form>
-      <div id="userOut"></div>
     </div>
     <div class="card scroll"><table>
-      <tr><th>Name</th><th>Email</th><th>Tenant</th><th class="num">Today</th><th class="num">Total</th><th class="num">Docs</th><th>Daily limit</th><th>Last sign-in</th><th>Status</th><th></th></tr>
+      <tr><th>Name</th><th>Mobile</th><th>Tenant</th><th class="num">Today</th><th class="num">Total</th><th class="num">Docs</th><th>Daily limit</th><th>Joined</th><th>Last sign-in</th><th>Status</th><th></th></tr>
       ${users.map(u => `<tr>
-        <td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><code>${esc(u.tenant_id)}</code></td>
+        <td>${esc(u.name)}</td><td>${esc(u.phone || u.email || "")}</td><td><code>${esc(u.tenant_id)}</code></td>
         <td class="num">${fmtNum(u.questions_today)}</td><td class="num">${fmtNum(u.questions_total)}</td><td class="num">${fmtNum(u.documents)}</td>
         <td><input type="number" min="1" value="${u.daily_limit ?? ""}" placeholder="∞" style="width:80px" data-ulimit="${u.id}"></td>
+        <td class="muted">${fmtDate(u.created_at)}${u.signed_up_self ? " (self)" : ""}</td>
         <td class="muted">${fmtDate(u.last_login_at)}</td>
-        <td>${u.disabled_at ? `<span class="pill bad">disabled</span>` : u.must_change_password ? `<span class="pill off">must set password</span>` : `<span class="pill">active</span>`}</td>
-        <td style="white-space:nowrap"><button class="ghost small" data-reset="${u.id}" data-email="${esc(u.email)}">Reset password</button>
+        <td>${u.disabled_at ? `<span class="pill bad">disabled</span>` : !u.phone ? `<span class="pill off">no mobile</span>` : `<span class="pill">active</span>`}</td>
+        <td style="white-space:nowrap"><button class="ghost small" data-signout="${u.id}">Sign out</button>
           ${u.disabled_at ? `<button class="ghost small" data-enable="${u.id}">Enable</button> <button class="danger small" data-udel="${u.id}">Delete</button>`
-                          : `<button class="danger small" data-disable="${u.id}">Disable</button>`}</td></tr>`).join("") || `<tr><td colspan="10" class="muted">No users yet.</td></tr>`}
+                          : `<button class="danger small" data-disable="${u.id}">Disable</button>`}</td></tr>`).join("") || `<tr><td colspan="11" class="muted">No users yet.</td></tr>`}
     </table></div>`;
 
-  const showPw = (title, email, pw) => {
-    $("#userOut").innerHTML = `<p><b>${esc(title)}</b> — give these to the user (the password is not shown again):</p>
-      <div class="keybox">Website: ${esc(location.origin)}<br>Email: ${esc(email)}<br>Temporary password: ${esc(pw)}</div>
-      <button class="ghost small" id="copyPw">Copy</button>`;
-    $("#copyPw").onclick = () => navigator.clipboard.writeText(`Website: ${location.origin}\nEmail: ${email}\nTemporary password: ${pw}`).then(() => toast("Copied"));
-  };
   $("#newUser").onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const body = { name: f.get("name"), email: f.get("email"), tenant_id: f.get("tenant_id") || null,
+    const body = { name: f.get("name"), phone: f.get("phone"), tenant_id: f.get("tenant_id") || null,
                    daily_limit: f.get("daily_limit") ? Number(f.get("daily_limit")) : null };
-    try { const r = await api("/users", { json: body }); await views.users(); showPw("User created", r.email, r.temporary_password); }
+    try { const r = await api("/users", { json: body }); toast(`Added ${r.phone} — they can sign in with OTP now`); views.users(); }
     catch (err) { toast(err.message); }
   };
   $("#main").onclick = async e => {
     const b = e.target.closest("button"); if (!b) return;
     try {
-      if (b.dataset.reset) {
-        if (!confirm(`Reset the password of ${b.dataset.email}? They are signed out everywhere.`)) return;
-        const r = await api(`/users/${b.dataset.reset}/reset-password`, { method: "POST" });
-        await views.users(); showPw("Password reset", b.dataset.email, r.temporary_password); return;
-      }
-      if (b.dataset.disable && confirm("Disable this user? They are signed out immediately.")) await api(`/users/${b.dataset.disable}/disable`, { method: "POST" });
+      if (b.dataset.signout && confirm("Sign this user out on all devices?")) await api(`/users/${b.dataset.signout}/sign-out`, { method: "POST" });
+      else if (b.dataset.disable && confirm("Disable this user? They are signed out immediately.")) await api(`/users/${b.dataset.disable}/disable`, { method: "POST" });
       else if (b.dataset.enable) await api(`/users/${b.dataset.enable}/enable`, { method: "POST" });
       else if (b.dataset.udel && confirm("Delete this account? Their documents stay under User documents.")) await api(`/users/${b.dataset.udel}`, { method: "DELETE" });
       else return;
@@ -421,7 +416,7 @@ views.settings = async () => {
       <tr><td>Embedding model</td><td><code>${esc(s.info.embedding_model)}</code></td></tr>
       <tr><td>Reranker model</td><td><code>${esc(s.info.reranker_model)}</code></td></tr>
       <tr><td>Anthropic API key</td><td>${s.info.anthropic_key_set ? `<span class="pill">set</span>` : `<span class="pill bad">missing</span>`}</td></tr>
-    </table><p class="muted">Models, the Anthropic key and the admin password are changed in .env on the server.</p></div>`;
+    </table><p class="muted">Models, the Anthropic key, the admin password and the OTP/SMS provider are changed in .env on the server.</p></div>`;
   document.querySelectorAll("[data-key]").forEach(el => el.onchange = async () => {
     const spec = s.editable.find(x => x.key === el.dataset.key);
     const value = spec.type === "bool" ? el.checked : spec.type === "int" ? parseInt(el.value, 10) : spec.type === "float" ? parseFloat(el.value) : el.value;

@@ -1,4 +1,5 @@
 import logging
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,10 +17,27 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 STATIC = Path(__file__).parent / "static"
 
 
+def _warm_up() -> None:
+    """Load the embedding model (and reranker if on) now, not on the first user's question."""
+    try:
+        from app.core.config import get_settings
+        from app.ingestion.embedder import get_embedder
+        from app.retrieval import local_query  # noqa: F401  (imports the planner once)
+
+        get_embedder().embed_queries(["warm up"])
+        if get_settings().reranker_enabled:
+            from app.retrieval.reranker import _model
+            _model()
+        logging.getLogger(__name__).info("Models warmed up")
+    except Exception:
+        logging.getLogger(__name__).exception("Warm-up failed (first question will be slower)")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
     apply_overrides()
+    threading.Thread(target=_warm_up, daemon=True).start()
     yield
     close_db()
 

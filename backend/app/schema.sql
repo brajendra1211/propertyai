@@ -138,3 +138,11 @@ CREATE TABLE IF NOT EXISTS otp_requests (
 );
 CREATE INDEX IF NOT EXISTS otp_requests_phone_idx ON otp_requests (phone, created_at DESC);
 CREATE INDEX IF NOT EXISTS otp_requests_ip_idx ON otp_requests (ip, created_at DESC);
+
+-- Answers reused for the same question with the same sources (saves Claude credits).
+CREATE TABLE IF NOT EXISTS answer_cache (
+    key         TEXT PRIMARY KEY,
+    result      JSONB NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    hits        INT NOT NULL DEFAULT 0
+);

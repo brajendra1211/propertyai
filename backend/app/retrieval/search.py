@@ -130,7 +130,7 @@ def hybrid_search(question: str, tenant_id: str, filters: SearchFilters | None =
         "shared_only": filters.shared_only,
         "n": n,
     }
-    qvecs = [embedder.embed_query(q) for q in queries]
+    qvecs = embedder.embed_queries(queries)
     lists: dict[str, list[int]] = {}
     weights: dict[str, float] = {}
 

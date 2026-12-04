@@ -70,23 +70,53 @@ def _raise_unavailable(e: Exception) -> None:
         raise ClaudeUnavailable("ANTHROPIC_API_KEY is not set. Add it to .env and restart the server.") from e
 
 
-def _create(*, model, effort, max_tokens, stream=False, json_schema=None, **kwargs):
+# Server-side refusal fallbacks exist only on these models (Haiku has none).
+_FALLBACK_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-")
+
+
+def _params(*, model, effort, max_tokens, json_schema=None, **kwargs) -> dict:
     settings = get_settings()
+    model = model or settings.llm_model
     output_config = {"effort": effort or settings.llm_effort}
     if json_schema is not None:
         output_config["format"] = {"type": "json_schema", "schema": json_schema}
-    params = dict(
-        model=model or settings.llm_model,
-        max_tokens=max_tokens or settings.llm_max_tokens,
-        output_config=output_config,
-        betas=[FALLBACK_BETA],
-        fallbacks="default",
-        **kwargs,
-    )
+    params = dict(model=model, max_tokens=max_tokens or settings.llm_max_tokens,
+                  output_config=output_config, **kwargs)
+    if model.startswith(_FALLBACK_MODELS):
+        params.update(betas=[FALLBACK_BETA], fallbacks="default")
+    return params
+
+
+def _create(*, model, effort, max_tokens, stream=False, json_schema=None, **kwargs):
+    params = _params(model=model, effort=effort, max_tokens=max_tokens, json_schema=json_schema, **kwargs)
     if stream:
         with get_client().beta.messages.stream(**params) as s:
             return s.get_final_message()
     return get_client().beta.messages.create(**params)
+
+
+def stream_message(*, model: str | None = None, effort: str | None = None, max_tokens: int | None = None, **kwargs):
+    """Generator: yields ("text", piece) while Claude writes, then ("final", message).
+    Errors are mapped like create_message (ClaudeUnavailable for credits/key/overload)."""
+    global last_problem
+    params = _params(model=model, effort=effort, max_tokens=max_tokens, **kwargs)
+    try:
+        with get_client().beta.messages.stream(**params) as s:
+            for event in s:
+                if event.type == "content_block_delta" and getattr(event.delta, "type", "") == "text_delta":
+                    yield "text", event.delta.text
+            final = s.get_final_message()
+        last_problem = None
+    except ClaudeUnavailable:
+        raise
+    except Exception as e:
+        try:
+            _raise_unavailable(e)
+        except ClaudeUnavailable as u:
+            last_problem = {"message": str(u), "at": datetime.now(timezone.utc).isoformat()}
+            raise
+        raise
+    yield "final", final
 
 
 def response_text(response) -> str:

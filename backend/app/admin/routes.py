@@ -74,6 +74,7 @@ def overview():
                       count(*), coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0),
                       count(*) FILTER (WHERE coalesce(cardinality(chunk_ids), 0) = 0)
                FROM query_log WHERE created_at >= now() - interval '7 days'""")
+        cached_7d = q("SELECT count(*) FROM query_log WHERE model = 'cache' AND created_at >= now() - interval '7 days'")[0]
         users_active, users_7d, signups_7d = q(
             """SELECT count(*) FILTER (WHERE disabled_at IS NULL),
                       count(*) FILTER (WHERE last_login_at >= now() - interval '7 days'),
@@ -93,7 +94,7 @@ def overview():
         "users_active": users_active, "users_signed_in_7d": users_7d,
         "signups_7d": signups_7d, "otp_test_mode": accounts.otp_test_mode(),
         "signup_enabled": get_settings().signup_enabled,
-        "claude_problem": claude_client.last_problem,
+        "claude_problem": claude_client.last_problem, "answers_from_cache_7d": cached_7d,
         "questions_today": q_today, "questions_7d": q_7d, "no_source_answers_7d": no_source_7d,
         "reviews_7d": reviews_7d, "tokens_in_7d": tok_in_7d + r_in, "tokens_out_7d": tok_out_7d + r_out,
         "questions_per_day": per_day, "jobs_running": sum(j["status"] == "running" for j in _jobs.values()),

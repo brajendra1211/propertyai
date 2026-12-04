@@ -208,31 +208,66 @@ $("logoutBtn").addEventListener("click", async () => {
 });
 call("/api/auth/me").then(enterApp).catch(() => show("login"));
 
+function renderSources(box, r) {
+  if (!r.sources?.length) return;
+  const src = r.sources.map((s) => {
+    const pages = s.page_start ? ` · p.${s.page_start}${s.page_end && s.page_end !== s.page_start ? "-" + s.page_end : ""}` : "";
+    let tag = s.is_private ? '<span class="tag">your document</span>' : (s.state ? `<span class="tag">${esc(s.state)}</span>` : '<span class="tag">Central</span>');
+    if (s.via) tag += `<span class="tag">${esc(s.via)}</span>`;
+    const quotes = s.quotes.map((q) => `<div class="quote">${esc(q)}</div>`).join("");
+    return `<details><summary>[${s.n}] ${esc(s.title)}${pages} ${tag}</summary>${quotes}</details>`;
+  }).join("");
+  box.insertAdjacentHTML("beforeend", `<div class="sources"><strong>Sources</strong>${src}</div>`);
+}
+
+// Streams /api/ask/stream (server-sent events) so the answer appears while it is being written.
+async function askStream(question, onEvent) {
+  const res = await fetch("/api/ask/stream", { method: "POST", credentials: "same-origin",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, state: $("state").value || null }) });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 401) { show("login"); throw new Error("Please sign in again."); }
+    throw new Error(typeof body.detail === "string" ? body.detail : res.statusText);
+  }
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 2);
+      if (line.startsWith("data: ")) onEvent(JSON.parse(line.slice(6)));
+    }
+  }
+}
+
 $("askForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const question = $("question").value.trim();
   if (!question) return;
   const box = document.createElement("div");
   box.className = "msg";
-  box.innerHTML = `<div class="q">${esc(question)}</div><div class="answer">Searching the law library…</div>`;
+  box.innerHTML = `<div class="q">${esc(question)}</div><div class="answer muted">Searching the law library…</div>`;
   $("thread").prepend(box);
+  const out = box.querySelector(".answer");
   $("askBtn").disabled = true;
+  let text = "", finished = false;
   try {
-    const r = await call("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, state: $("state").value || null }) });
-    box.querySelector(".answer").innerHTML = fmt(r.answer);
-    if (r.sources?.length) {
-      const src = r.sources.map((s) => {
-        const pages = s.page_start ? ` · p.${s.page_start}${s.page_end && s.page_end !== s.page_start ? "-" + s.page_end : ""}` : "";
-        let tag = s.is_private ? '<span class="tag">your document</span>' : (s.state ? `<span class="tag">${esc(s.state)}</span>` : '<span class="tag">Central</span>');
-        if (s.via) tag += `<span class="tag">${esc(s.via)}</span>`;
-        const quotes = s.quotes.map((q) => `<div class="quote">${esc(q)}</div>`).join("");
-        return `<details><summary>[${s.n}] ${esc(s.title)}${pages} ${tag}</summary>${quotes}</details>`;
-      }).join("");
-      box.insertAdjacentHTML("beforeend", `<div class="sources"><strong>Sources</strong>${src}</div>`);
-    }
+    await askStream(question, (ev) => {
+      if (ev.type === "status" && !text) out.textContent = ev.data;
+      else if (ev.type === "text") { text += ev.data; out.classList.remove("muted"); out.innerHTML = fmt(text) + " ▍"; }
+      else if (ev.type === "done") {
+        finished = true; out.classList.remove("muted");
+        out.innerHTML = fmt(ev.data.answer) + (ev.data.cached ? ' <span class="tag">saved answer</span>' : "");
+        renderSources(box, ev.data);
+        if (me && me.daily_limit != null) call("/api/auth/me").then((u) => { me = u; $("who").textContent = `${u.name} · ${u.used_today}/${u.daily_limit} today`; }).catch(() => {});
+      } else if (ev.type === "error") { finished = true; out.innerHTML = `<span class="err">${esc(ev.data)}</span>`; }
+    });
+    if (!finished) throw new Error("The connection was interrupted. Please ask again.");
   } catch (err) {
-    box.querySelector(".answer").innerHTML = `<span class="err">${esc(err.message)}</span>`;
+    out.innerHTML = `<span class="err">${esc(err.message)}</span>`;
   } finally { $("askBtn").disabled = false; }
 });
 

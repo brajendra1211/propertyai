@@ -30,30 +30,30 @@ def test_dedupe_keeps_best_ranked_chunk_per_section():
     assert [c.id for c in dedupe_sections(chunks)] == [1, 3, 4, 5, 6]
 
 
-def test_plan_query_falls_back_to_original_question(monkeypatch):
+def test_claude_plan_falls_back_to_original_question(monkeypatch):
     monkeypatch.setattr(qu, "create_message", lambda **kw: (_ for _ in ()).throw(RuntimeError("boom")))
-    plan = qu.plan_query("owner ne property do baar bech di")
+    plan = qu.claude_plan("owner ne property do baar bech di")
     assert plan.queries == ["owner ne property do baar bech di"]
 
 
-def test_plan_query_parses_rewrites_and_normalises_state(monkeypatch):
+def test_claude_plan_parses_rewrites_and_normalises_state(monkeypatch):
     resp = NS(stop_reason="end_turn", content=[
         NS(type="thinking", thinking=""),
         NS(type="text", text='{"search_queries": ["subsequent transfer priority of rights", '
                              '"double sale of immovable property"], "state": "maharashtra", '
                              '"about_user_document": false}')])
     monkeypatch.setattr(qu, "create_message", lambda **kw: resp)
-    plan = qu.plan_query("Pune mein owner ne flat do logon ko bech diya")
+    plan = qu.claude_plan("Pune mein owner ne flat do logon ko bech diya")
     assert plan.queries[0] == "Pune mein owner ne flat do logon ko bech diya"
     assert plan.rewritten == ["subsequent transfer priority of rights", "double sale of immovable property"]
     assert plan.state == "Maharashtra"
 
 
-def test_plan_query_rejects_unknown_state(monkeypatch):
+def test_claude_plan_rejects_unknown_state(monkeypatch):
     resp = NS(stop_reason="end_turn", content=[NS(type="text", text='{"search_queries": [], '
                                                   '"state": "Atlantis", "about_user_document": true}')])
     monkeypatch.setattr(qu, "create_message", lambda **kw: resp)
-    assert qu.plan_query("x y z").state is None
+    assert qu.claude_plan("x y z").state is None
 
 
 def test_looks_garbled_flags_legacy_font_hindi_only():

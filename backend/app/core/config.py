@@ -16,8 +16,15 @@ class Settings(BaseSettings):
     # From .env; if empty, the SDK falls back to the ANTHROPIC_API_KEY env var / `ant auth login` profile.
     anthropic_api_key: str | None = None
     llm_model: str = "claude-opus-5-5"
-    llm_effort: str = "high"  # low | medium | high | xhigh | max
+    llm_effort: str = "low"  # low | medium | high | xhigh | max  (thinking tokens are billed as output)
     llm_max_tokens: int = 16000
+    answer_max_tokens: int = 6000   # Q&A answers are short; caps the cost of one answer
+    # Used only when the local (Python) query understanding finds nothing in the library.
+    rewrite_model: str = "claude-haiku-5-5"
+    # Same question + same sources -> stored answer, no Claude call. 0 = off.
+    answer_cache_days: int = 30
+    # Upper limit on source text sent with one question (~4 characters per token).
+    max_context_chars: int = 24000
     ocr_model: str = "claude-opus-5-5"  # scanned-page transcription
 
     # --- Embeddings ---

@@ -28,6 +28,7 @@ class LocalEmbedder:
 
         self.model = SentenceTransformer(model_name)
         self.dim = dim
+        self._cache: dict[str, np.ndarray] = {}
         get_dim = getattr(self.model, "get_embedding_dimension", None) or self.model.get_sentence_embedding_dimension
         actual = get_dim()
         if actual != dim:
@@ -37,7 +38,17 @@ class LocalEmbedder:
         return list(self.model.encode(texts, batch_size=16, normalize_embeddings=True, show_progress_bar=False))
 
     def embed_query(self, text: str) -> np.ndarray:
-        return self.model.encode([text], normalize_embeddings=True)[0]
+        return self.embed_queries([text])[0]
+
+    def embed_queries(self, texts: list[str]) -> list[np.ndarray]:
+        """One batched forward pass for all queries; recent queries come from a small cache."""
+        missing = [t for t in dict.fromkeys(texts) if t not in self._cache]
+        if missing:
+            for t, v in zip(missing, self.model.encode(missing, normalize_embeddings=True, batch_size=16)):
+                self._cache[t] = v
+            while len(self._cache) > 2000:
+                self._cache.pop(next(iter(self._cache)))
+        return [self._cache[t] for t in texts]
 
 
 class FakeEmbedder:
@@ -59,6 +70,9 @@ class FakeEmbedder:
 
     def embed_query(self, text: str) -> np.ndarray:
         return self._vec(text)
+
+    def embed_queries(self, texts: list[str]) -> list[np.ndarray]:
+        return [self._vec(t) for t in texts]
 
 
 @lru_cache

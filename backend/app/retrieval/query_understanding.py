@@ -68,12 +68,14 @@ class QueryPlan:
     rewritten: list[str] = field(default_factory=list)
 
 
-def plan_query(question: str) -> QueryPlan:
-    """Always includes the original question. Falls back to it alone if rewriting fails."""
+def claude_plan(question: str) -> QueryPlan:
+    """Claude rewrite (cheap model). Used only when the local planner's search found nothing.
+    Always includes the original question. Falls back to it alone if rewriting fails."""
     if not get_settings().query_rewrite_enabled:
         return QueryPlan(queries=[question])
     try:
         response = create_message(
+            model=get_settings().rewrite_model,
             effort="low",
             max_tokens=2000,
             json_schema=SCHEMA,

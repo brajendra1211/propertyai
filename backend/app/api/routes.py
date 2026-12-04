@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+import json
+import logging
 import re
 import uuid
 from datetime import date
 from pathlib import Path
 
+from fastapi.responses import StreamingResponse
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
 from app.core.security import Principal, check_quota, get_principal
 from app.db import get_pool
-from app.features.qa import answer_question
+from app.features.qa import answer_events, answer_question
 from app.features.review import latest_review, review_document
 from app.ingestion.extract import SUPPORTED_SUFFIXES
 from app.llm.claude_client import ClaudeUnavailable
@@ -19,6 +22,7 @@ from app.ingestion.pipeline import DocumentMeta, ingest_file
 from app.retrieval.search import SearchFilters
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 PRIVATE_DOC_TYPES = {"agreement", "deed", "lease", "encumbrance", "mutation", "other"}
@@ -41,6 +45,31 @@ def ask(req: AskRequest, who: Principal = Depends(get_principal)):
         return answer_question(req.question.strip(), who.tenant_id, filters)
     except ClaudeUnavailable as e:
         raise HTTPException(503, str(e))
+
+
+@router.post("/ask/stream")
+def ask_stream(req: AskRequest, who: Principal = Depends(get_principal)):
+    """Server-sent events: status lines, the answer text as Claude writes it, then the final result
+    (with [n] citation marks and sources) in a "done" event."""
+    check_quota(who)
+    filters = SearchFilters(state=req.state or None, as_of=req.as_of, doc_types=req.doc_types or None,
+                            document_ids=req.document_ids or None)
+
+    def sse(kind: str, data) -> str:
+        return "data: " + json.dumps({"type": kind, "data": data}, default=str) + "\n\n"
+
+    def events():
+        try:
+            for kind, value in answer_events(req.question.strip(), who.tenant_id, filters):
+                yield sse(kind, value)
+        except ClaudeUnavailable as e:
+            yield sse("error", str(e))
+        except Exception:
+            log.exception("ask/stream failed")
+            yield sse("error", "Something went wrong. Please try again.")
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
 
 
 @router.post("/documents")

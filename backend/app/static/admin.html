@@ -145,6 +145,7 @@ views.overview = async () => {
       ${stat(o.questions_today, "Questions today")}
       ${stat(o.questions_7d, "Questions (7 days)")}
       ${stat(o.no_source_answers_7d, "Answered “not in library”")}
+      ${stat(o.answers_from_cache_7d, "Answered from saved answers (free)")}
       ${stat(o.reviews_7d, "Agreement reviews")}
       ${stat(fmtNum(o.tokens_in_7d) + " / " + fmtNum(o.tokens_out_7d), "Claude tokens in / out")}
       ${stat(o.users_active, "Active users")}
